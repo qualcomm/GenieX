@@ -355,12 +355,31 @@ int32_t LlamaLlm::generate(const geniex_LlmGenerateInput* input, geniex_LlmGener
         if (match_len < (int)this->past_prompt_tokens.size()) {
             // Past a context shift, token i sits at KV position i - n_discarded, except for the kept head.
             const int kv_len = match_len - this->n_discarded;
+            // A sliding-window cache keeps only its newest positions (swa_full is off), so a rollback
+            // far behind them can leave it short of the window, or empty. seq_rm still succeeds, and
+            // llama.cpp would then number the next tokens from that cache's end: from 0 once it's
+            // empty (#1675). The first re-decoded token, at KV position kv_len, attends back to
+            // kv_len - n_swa + 1. A hybrid model's pos_min can't show that, since it's the recurrent
+            // state's, always the last position. But with nothing cut, as after a cancelled reply, its
+            // window is intact.
+            auto keeps_swa_window = [this, kv_len](llama_context* c) {
+                const llama_model* m     = llama_get_model(c);
+                const int32_t      n_swa = llama_model_n_swa(m);
+                if (n_swa <= 0 || kv_len <= 0 || (kv_len >= this->n_past && llama_model_is_hybrid(m))) return true;
+                const llama_pos pos_min = llama_memory_seq_pos_min(llama_get_memory(c), 0);
+                return pos_min >= 0 && pos_min <= std::max(0, kv_len - n_swa + 1);
+            };
             if (this->n_discarded > 0 && match_len < this->n_discarded + kShiftKeep) {
                 GENIEX_LOG_WARN("prefix match: matched prefix is outside the cache; resetting state");
                 this->reset();
             } else if (!llama_memory_seq_rm(mem, 0, kv_len, -1) ||
                        (this->draft_ctx && !llama_memory_seq_rm(llama_get_memory(this->draft_ctx), 0, kv_len, -1))) {
                 GENIEX_LOG_WARN("prefix match: rollback to token {} failed; resetting state", match_len);
+                this->reset();
+            } else if (!keeps_swa_window(this->ctx) || (this->draft_ctx && !keeps_swa_window(this->draft_ctx))) {
+                GENIEX_LOG_WARN(
+                    "prefix match: sliding-window cache doesn't reach back to token {}'s window; resetting state",
+                    match_len);
                 this->reset();
             } else {
                 this->n_past        = kv_len;
