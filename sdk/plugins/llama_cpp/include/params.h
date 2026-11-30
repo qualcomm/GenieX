@@ -32,9 +32,11 @@ const char* linux_hexagon_devices();
 bool iq9_hexagon_layout();
 
 // Defaults that go with an IQ9 layer split. tensor_split is empty (even split) or llama_max_devices() long, and must
-// outlive the load since mpar.tensor_split points into it. n_ubatch is 0 when no split was picked.
+// outlive the load since mpar.tensor_split points into it. n_ubatch is 0 when no split was picked. no_host is set for
+// models with per-layer embeddings (Gemma4-E2B/E4B), too large for the first session's HTP host buffer.
 struct Iq9NpuLayout {
     uint32_t           n_ubatch = 0;
+    bool               no_host  = false;
     std::vector<float> tensor_split;
 };
 
