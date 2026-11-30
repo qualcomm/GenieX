@@ -49,6 +49,15 @@ Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, 
 void apply_iq9_npu_ubatch(
     const Iq9NpuLayout& layout, const geniex_ModelConfig& config, const llama_model* model, llama_context_params& cpar);
 
+class Threadpools;
+
+// warmup_context(), retrying at a smaller ubatch. HTP buffers are mapped on first use, so a compute buffer that does
+// not fit next to the weights only fails here (e.g. Gemma4-26B on X2 Elite at 1024). On NPU with n_ubatch unset,
+// recreate ctx at half the ubatch (down to 128) and retry; otherwise rethrow. Returns the warmed-up ctx (possibly a
+// new one), or nullptr if recreating it failed.
+llama_context* warmup_with_ubatch_fallback(llama_model* model, llama_context* ctx, llama_context_params& cpar,
+    const geniex_ModelConfig& config, Device device, const Threadpools& pools);
+
 // Set mpar.devices from a resolve_devices() result. selection may be filled in place and must outlive the load,
 // since mpar.devices points into it.
 // - CPU load, no explicit device: empty (null-terminated) list. Left unset, llama.cpp enumerates every GPU-type

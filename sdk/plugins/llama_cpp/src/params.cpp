@@ -20,6 +20,7 @@
 #include "ggml-backend.h"
 #include "logging.h"
 #include "speculative.h"
+#include "threadpool.h"
 
 namespace geniex {
 
@@ -498,6 +499,26 @@ void apply_iq9_npu_ubatch(const Iq9NpuLayout& layout, const geniex_ModelConfig& 
     if (ubatch <= cpar.n_ubatch) return;
     GENIEX_LOG_INFO("IQ9 NPU: n_ubatch {} -> {} for the layer split", cpar.n_ubatch, ubatch);
     cpar.n_ubatch = ubatch;
+}
+
+llama_context* warmup_with_ubatch_fallback(llama_model* model, llama_context* ctx, llama_context_params& cpar,
+    const geniex_ModelConfig& config, Device device, const Threadpools& pools) {
+    constexpr uint32_t kMinUbatch = 128;  // Linux NPU default
+    for (;;) {
+        try {
+            warmup_context(model, ctx);
+            return ctx;
+        } catch (const std::exception& e) {
+            if (device != Device::NPU || config.n_ubatch > 0 || cpar.n_ubatch <= kMinUbatch) throw;
+            const uint32_t failed = cpar.n_ubatch;
+            cpar.n_ubatch         = std::max(kMinUbatch, cpar.n_ubatch / 2);
+            GENIEX_LOG_WARN("NPU: warmup at n_ubatch {} failed ({}); retrying at {}", failed, e.what(), cpar.n_ubatch);
+        }
+        llama_free(ctx);
+        ctx = llama_init_from_model(model, cpar);
+        if (!ctx) return nullptr;
+        pools.reattach(ctx);
+    }
 }
 
 void apply_device_selection(llama_model_params& mpar, std::vector<ggml_backend_dev_t>& selection, Device device) {
