@@ -122,7 +122,12 @@ int32_t LlamaVlm::create(const geniex_VlmCreateInput* input) {
         return tp_ret;
     }
 
-    warmup_context(this->model, this->ctx);
+    this->ctx = warmup_with_ubatch_fallback(this->model, this->ctx, cpar, config, device, this->pools_);
+    if (!this->ctx) {
+        llama_model_free(this->model);
+        this->model = nullptr;
+        return GENIEX_ERROR_COMMON_MODEL_LOAD;
+    }
 
     // Initialize vision context if mmproj_path provided
     if (input->mmproj_path) {

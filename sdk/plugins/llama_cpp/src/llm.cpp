@@ -110,7 +110,10 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
         return tp_ret;
     }
 
-    warmup_context(this->model, this->ctx);
+    this->ctx = warmup_with_ubatch_fallback(this->model, this->ctx, cpar, config, device, this->pools_);
+    if (!this->ctx) {
+        return GENIEX_ERROR_COMMON_MODEL_LOAD;
+    }
 
     // Speculative decoding: optional, keyed on a non-empty spec_type ("none" also
     // disables). Failure is non-fatal — we log and fall back to plain decoding.
