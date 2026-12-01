@@ -20,13 +20,12 @@ int32_t geniex_llm_create(const geniex_LlmCreateInput* input, geniex_LLM** out_h
     GENIEX_LOG_TRACE("{}", input);
 
     try {
-        auto backend = geniex::Registry::instance().get<geniex::ILlm>(input->plugin_id);
+        // Owned until create() succeeds, so a create() that throws frees what it loaded, as an error return does.
+        std::unique_ptr<geniex::ILlm> backend(geniex::Registry::instance().get<geniex::ILlm>(input->plugin_id));
         if (!backend) return GENIEX_ERROR_COMMON_NOT_SUPPORTED;
         int32_t res = backend->create(input);
-        if (res != GENIEX_SUCCESS) {
-            delete backend;
-        } else {
-            *out_handle = reinterpret_cast<geniex_LLM*>(backend);
+        if (res == GENIEX_SUCCESS) {
+            *out_handle = reinterpret_cast<geniex_LLM*>(backend.release());
         }
         return res;
     } catch (const PluginNotFoundException& e) {
