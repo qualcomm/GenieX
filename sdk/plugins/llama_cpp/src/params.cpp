@@ -18,6 +18,7 @@
 #include "common.h"
 #include "geniex_model.h"
 #include "ggml-backend.h"
+#include "gguf.h"
 #include "logging.h"
 #include "speculative.h"
 #include "threadpool.h"
@@ -447,6 +448,21 @@ bool iq9_hexagon_layout() {
     return env && std::strcmp(env, kIq9HexagonDevices) == 0;
 }
 
+namespace {
+
+// Tensor size from GGUF metadata, 0 if absent.
+uint64_t gguf_tensor_bytes(const char* path, const char* name) {
+    gguf_init_params params{/*no_alloc=*/true, /*ctx=*/nullptr};
+    gguf_context*    ctx = gguf_init_from_file(path, params);
+    if (!ctx) return 0;
+    const int64_t  id    = gguf_find_tensor(ctx, name);
+    const uint64_t bytes = id >= 0 ? gguf_get_tensor_size(ctx, id) : 0;
+    gguf_free(ctx);
+    return bytes;
+}
+
+}  // namespace
+
 Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, const char* model_path) {
     Iq9NpuLayout layout;
     if (!iq9_hexagon_layout() || !model_path) return layout;
@@ -479,6 +495,14 @@ Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, 
         layout.tensor_split.assign(llama_max_devices(), 0.0f);
         std::fill_n(layout.tensor_split.begin(), n_split, 1.0f);
         layout.tensor_split[n_split - 1] = 0.3f;
+    }
+    // CPU-kept tensors go in the first session's host buffer; Gemma4-E2B/E4B per-layer embeddings (1.5-2.2 GiB)
+    // don't fit there. Only those skip it: no_host hangs Qwen3.5-4B's 4K warmup.
+    const uint64_t per_layer_embd = gguf_tensor_bytes(model_path, "per_layer_token_embd.weight");
+    if (per_layer_embd > 0) {
+        GENIEX_LOG_INFO(
+            "IQ9 NPU: {} MiB of per-layer embeddings stay on the CPU, not in an HTP host buffer", per_layer_embd >> 20);
+        layout.no_host = true;
     }
     return layout;
 }
