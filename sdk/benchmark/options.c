@@ -3,6 +3,7 @@
 
 /* Usage text and argv parsing. */
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -53,9 +54,15 @@ static void usage(const char* argv0) {
         "                         input_ids, so `pp` is exactly N for every model.\n"
         "  -n, --n-gen N          tokens to generate per run; default 128\n"
         "  -c, --ctx-size N       model n_ctx (0 = from model, default 0)\n"
+        "  -ub, --ubatch-size N   physical batch size (0 = SDK default)\n"
         "  -t, --threads N        generation threads (0 = SDK default)\n"
         "  -ngl, --n-gpu-layers N llama_cpp layers to offload; overrides the\n"
         "                         device alias default (-1 = all layers)\n"
+        "  --hex-mm-select N     Hexagon matmul: 0=off, 1=HVX, 2=FP16 HMX, 3=W8A8 HMX\n"
+        "  --hex-mm-fwht N       W8A8 HMX block-32 FWHT rotation: 0=off, 1=on\n"
+        "  --hex-fa-select N     Hexagon flash attention: 0=off, 1=HVX, 2=FP16 HMX, 3=W8A8 HMX\n"
+        "                         Hexagon flags override environment before init, for all\n"
+        "                         cells in this process; omitted flags inherit environment.\n"
         "  --qairt-lib DIR        run against another QAIRT runtime (qairt): a QAIRT SDK\n"
         "                         root or a flat folder of QNN libraries. Applies to the\n"
         "                         whole run -- the QNN libraries load once per process.\n"
@@ -195,6 +202,15 @@ static void require_min(int32_t value, int32_t min, const char* flag) {
     }
 }
 
+static const char* hex_option(int argc, char** argv, int* i, const char* flag, char max) {
+    const char* value = arg_value(argc, argv, i, flag);
+    if (value[0] < '0' || value[0] > max || value[1] != '\0') {
+        fprintf(stderr, "ERROR: %s requires an integer from 0 to %c\n", flag, max);
+        exit(2);
+    }
+    return value;
+}
+
 /* Is this line exactly "---", ignoring surrounding whitespace? Read-only on
  * purpose: an rstrip()-based test leaves NULs in prompt_buf and the prompt,
  * read as a C string, ends at the first one. */
@@ -324,6 +340,9 @@ void parse_args(int argc, char** argv, options_t* o) {
     o->n_ubatch                = 0;
     o->n_threads               = 0;
     o->ngl_override            = -1;
+    o->hex_mm_select           = NULL;
+    o->hex_mm_fwht             = NULL;
+    o->hex_fa_select           = NULL;
     o->spec_type               = NULL;
     o->draft_model             = NULL;
     o->draft_tokens            = 0;
@@ -425,6 +444,22 @@ void parse_args(int argc, char** argv, options_t* o) {
             o->logits_top_n = atoi(arg_value(argc, argv, &i, a));
         } else if (strcmp(a, "-c") == 0 || strcmp(a, "--ctx-size") == 0) {
             o->n_ctx = atoi(arg_value(argc, argv, &i, a));
+        } else if (strcmp(a, "-ub") == 0 || strcmp(a, "--ubatch-size") == 0) {
+            const char* value = arg_value(argc, argv, &i, a);
+            char* end = NULL;
+            errno = 0;
+            const long n = strtol(value, &end, 10);
+            if (errno == ERANGE || end == value || *end != '\0' || n < 0 || n > INT32_MAX) {
+                fprintf(stderr, "ERROR: %s requires an integer from 0 to %d\n", a, INT32_MAX);
+                exit(2);
+            }
+            o->n_ubatch = (int32_t)n;
+        } else if (strcmp(a, "--hex-mm-select") == 0) {
+            o->hex_mm_select = hex_option(argc, argv, &i, a, '3');
+        } else if (strcmp(a, "--hex-mm-fwht") == 0) {
+            o->hex_mm_fwht = hex_option(argc, argv, &i, a, '1');
+        } else if (strcmp(a, "--hex-fa-select") == 0) {
+            o->hex_fa_select = hex_option(argc, argv, &i, a, '3');
         } else if (strcmp(a, "-t") == 0 || strcmp(a, "--threads") == 0) {
             o->n_threads = atoi(arg_value(argc, argv, &i, a));
         } else if (strcmp(a, "-ngl") == 0 || strcmp(a, "--n-gpu-layers") == 0) {

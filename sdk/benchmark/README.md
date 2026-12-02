@@ -73,6 +73,12 @@ docker run --rm -u $(id -u):$(id -g) \
 
 ## Run
 
+For IQ9 dual-NPU FP16 HMX and W8A8 HMX with or without FWHT, see the
+[engine comparison commands and C API setup](../plugins/llama_cpp/README.md).
+`--hex-mm-select`, `--hex-mm-fwht`, and `--hex-fa-select` configure the
+Hexagon backend before initialization; `-ub / --ubatch-size` controls the
+physical batch size. Engine settings apply to every matrix cell in a process.
+
 The binary loads `geniex.dll` / `libgeniex.so` and the per-plugin backends the
 same way the Python binding does — from the installed `pkg-geniex/lib` layout
 (with plugin libraries in subdirectories). On Windows run it from the build/install

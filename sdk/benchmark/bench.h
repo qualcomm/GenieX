@@ -119,6 +119,9 @@ typedef struct {
     int32_t n_ubatch;
     int32_t n_threads;
     int32_t ngl_override; /* -1 = use resolved alias default; >=0 overrides */
+    const char* hex_mm_select; /* NULL = inherit GGML_HEXAGON_MM_SELECT */
+    const char* hex_mm_fwht;   /* NULL = inherit GGML_HEXAGON_MM_FWHT */
+    const char* hex_fa_select; /* NULL = inherit GGML_HEXAGON_FA_SELECT */
 
     const char* spec_type;    /* speculative type(s), comma-separated (llama_cpp); NULL = disabled */
     const char* draft_model;  /* draft/MTP GGUF for draft-* spec types (NULL for ngram-*) */

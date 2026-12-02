@@ -244,9 +244,27 @@ static int run_matrix(options_t* base) {
     return errors;
 }
 
+static void set_hexagon_option(const char* name, const char* value) {
+    if (!value) return;
+#if defined(_WIN32)
+    const int rc = _putenv_s(name, value);
+#else
+    const int rc = setenv(name, value, 1);
+#endif
+    if (rc != 0) {
+        fprintf(stderr, "ERROR: failed to set %s\n", name);
+        exit(2);
+    }
+}
+
 int main(int argc, char** argv) {
     options_t o;
     parse_args(argc, argv, &o);
+
+    /* The Hexagon registry reads these once, during plugin initialization. */
+    set_hexagon_option("GGML_HEXAGON_MM_SELECT", o.hex_mm_select);
+    set_hexagon_option("GGML_HEXAGON_MM_FWHT", o.hex_mm_fwht);
+    set_hexagon_option("GGML_HEXAGON_FA_SELECT", o.hex_fa_select);
 
     signal(SIGTERM, handle_abort_signal);
     signal(SIGABRT, handle_abort_signal);
