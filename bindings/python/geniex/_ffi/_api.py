@@ -21,6 +21,7 @@ from ._types import (
     geniex_KvCacheLoadOutput,
     geniex_KvCacheSaveInput,
     geniex_KvCacheSaveOutput,
+    geniex_LlamaCppHexagonConfig,
     geniex_LlmApplyChatTemplateInput,
     geniex_LlmApplyChatTemplateOutput,
     geniex_LlmCreateInput,
@@ -192,6 +193,12 @@ def _bind_all() -> None:
 
     lib.geniex_get_qairt_runtime_path.argtypes = []
     lib.geniex_get_qairt_runtime_path.restype = c_char_p
+
+    lib.geniex_set_llama_cpp_hexagon_config.argtypes = [POINTER(geniex_LlamaCppHexagonConfig)]
+    lib.geniex_set_llama_cpp_hexagon_config.restype = c_int32
+
+    lib.geniex_get_llama_cpp_hexagon_config.argtypes = [POINTER(geniex_LlamaCppHexagonConfig)]
+    lib.geniex_get_llama_cpp_hexagon_config.restype = c_int32
 
     lib.geniex_get_plugin_version.argtypes = [c_char_p]
     lib.geniex_get_plugin_version.restype = c_char_p
@@ -509,6 +516,17 @@ def get_qairt_runtime_path() -> str:
     _ensure_bound()
     lib = load_library()
     return (lib.geniex_get_qairt_runtime_path() or b'').decode()
+
+
+def set_llama_cpp_hexagon_config(mm_select: int = -1, mm_fwht: int = -1, fa_select: int = -1) -> None:
+    """Select llama.cpp Hexagon engines before runtime initialization.
+
+    ``-1`` inherits the environment/backend default. Matmul and flash-attention
+    accept 0=off, 1=HVX, 2=FP16 HMX, 3=W8A8 HMX; FWHT accepts 0 or 1.
+    """
+    _ensure_bound()
+    config = geniex_LlamaCppHexagonConfig(mm_select, mm_fwht, fa_select)
+    _check(load_library().geniex_set_llama_cpp_hexagon_config(byref(config)))
 
 
 def get_plugin_version(plugin_id: str) -> str:

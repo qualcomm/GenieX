@@ -257,6 +257,27 @@ GENIEX_API int32_t geniex_set_qairt_runtime_path(const char* path);
  */
 GENIEX_API const char* geniex_get_qairt_runtime_path(void);
 
+/**
+ * llama.cpp Hexagon engine selection. A field set to -1 inherits the process
+ * environment and the ggml-hexagon default. Other accepted values mirror
+ * GGML_HEXAGON_MM_SELECT, GGML_HEXAGON_MM_FWHT and GGML_HEXAGON_FA_SELECT.
+ *
+ * Set this before geniex_init() (or, for an explicitly registered Android
+ * plugin, before geniex_register_plugin()). The configuration is process-wide
+ * because ggml-hexagon reads it once during backend registration.
+ */
+typedef struct {
+    int32_t mm_select; /** -1 inherit; 0 off, 1 HVX, 2 FP16 HMX, 3 W8A8 HMX */
+    int32_t mm_fwht;   /** -1 inherit; 0 off, 1 W8A8 block-32 FWHT */
+    int32_t fa_select; /** -1 inherit; 0 off, 1 HVX, 2 FP16 HMX, 3 W8A8 HMX */
+} geniex_LlamaCppHexagonConfig;
+
+/** Store process-wide llama.cpp Hexagon engine controls. */
+GENIEX_API int32_t geniex_set_llama_cpp_hexagon_config(const geniex_LlamaCppHexagonConfig* config);
+
+/** Read the stored llama.cpp Hexagon engine controls. */
+GENIEX_API int32_t geniex_get_llama_cpp_hexagon_config(geniex_LlamaCppHexagonConfig* config);
+
 // clang-format off
 /**
  * @brief Set the QAIRT per-operator profiling output path.

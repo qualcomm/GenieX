@@ -446,9 +446,9 @@ void parse_args(int argc, char** argv, options_t* o) {
             o->n_ctx = atoi(arg_value(argc, argv, &i, a));
         } else if (strcmp(a, "-ub") == 0 || strcmp(a, "--ubatch-size") == 0) {
             const char* value = arg_value(argc, argv, &i, a);
-            char* end = NULL;
-            errno = 0;
-            const long n = strtol(value, &end, 10);
+            char*       end   = NULL;
+            errno             = 0;
+            const long n      = strtol(value, &end, 10);
             if (errno == ERANGE || end == value || *end != '\0' || n < 0 || n > INT32_MAX) {
                 fprintf(stderr, "ERROR: %s requires an integer from 0 to %d\n", a, INT32_MAX);
                 exit(2);

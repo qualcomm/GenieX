@@ -74,7 +74,7 @@ bench_hmx 3 1
 bench_hmx 3 0
 ```
 
-`geniex-bench` writes these options to the environment before `geniex_init()` and drives `geniex_llm_create()` / `geniex_llm_generate()`. Omitted engine options preserve the caller's environment and upstream defaults. They apply to the whole process, including every matrix cell. Compare profiles using separate invocations.
+`geniex-bench` passes these options through `geniex_set_llama_cpp_hexagon_config()` before `geniex_init()`; the plugin applies them in its own runtime before backend registration. This also works on Windows, where an executable and plugin DLL may use separate C runtimes. Omitted engine options preserve the caller's environment and upstream defaults. They apply to the whole process, including every matrix cell. Compare profiles using separate invocations.
 
 `--prompt-file` uses the file verbatim; add `--chat-template` if the original run templated it. Without a prompt file, `-p 3912` gives exactly 3912 random input token IDs, useful for throughput testing but a different workload. The SDK uses FP16 K and V cache defaults and enables flash attention on NPU. `-ub` changes the existing `geniex_ModelConfig.n_ubatch` field; the logical batch remains the SDK default of 2048. Keeping `-ub 0` allows its model-specific defaults and allocation fallback.
 
@@ -92,13 +92,14 @@ Use the same environment controls before the first `geniex_init()` or any plugin
 int32_t create_hmx_model(const char* path, geniex_LLM** handle) {
     if (setenv("GGML_HEXAGON_DEVICES", "HTP0[0-1]", 1) != 0 ||
         setenv("GGML_HEXAGON_NHMX", "1", 1) != 0 ||
-        setenv("GGML_HEXAGON_MM_SELECT", "3", 1) != 0 ||
-        setenv("GGML_HEXAGON_MM_FWHT", "1", 1) != 0 ||
         setenv("GGML_HEXAGON_RT_REPACK", "1", 1) != 0 ||
         setenv("GGML_HEXAGON_OPLOWER", "1", 1) != 0) {
         return GENIEX_ERROR_COMMON_UNKNOWN;
     }
-    int32_t rc = geniex_init();
+    const geniex_LlamaCppHexagonConfig hexagon = {3, 1, -1};
+    int32_t rc = geniex_set_llama_cpp_hexagon_config(&hexagon);
+    if (rc != GENIEX_SUCCESS) return rc;
+    rc = geniex_init();
     if (rc != GENIEX_SUCCESS) return rc;
 
     geniex_LlmCreateInput input = {0};
@@ -117,5 +118,64 @@ int32_t create_hmx_model(const char* path, geniex_LLM** handle) {
 ```
 
 Change `MM_SELECT` to `2` and `MM_FWHT` to `0` for FP16 matmul, or leave `MM_SELECT=3` and set `MM_FWHT=0` for W8A8 without rotation. Set the library/plugin paths as in the benchmark recipe. After generation, free returned text with `geniex_free()`, destroy the model, and call `geniex_deinit()` when the application shuts down.
+
+## GenieX CLI, Python, and Android
+
+The Go CLI exposes the same process-wide controls. The FP16 comparison sets
+flash attention to FP16 as well; omit `--hex-fa-select` to inherit its existing
+setting when comparing matmul only.
+
+```bash
+geniex --hex-mm-select 2 --hex-mm-fwht 0 --hex-fa-select 2 infer MODEL \
+    --compute npu --nctx 32768 --batch 2048 --ubatch 128 --power-mode burst
+
+geniex --hex-mm-select 3 --hex-mm-fwht 1 infer MODEL \
+    --compute npu --nctx 32768 --batch 2048 --ubatch 128 --power-mode burst
+```
+
+Python accepts the controls in `from_pretrained()` and in the `geniex-py chat`
+command. Configure them before the first model load or explicit `geniex.init()`.
+
+```python
+from geniex import AutoModelForCausalLM
+
+model = AutoModelForCausalLM.from_pretrained(
+    "/path/to/model.gguf",
+    device_map="llama_cpp:HTP0",
+    n_ctx=32768,
+    n_batch=2048,
+    n_ubatch=128,
+    power_mode="burst",
+    hex_mm_select=3,
+    hex_mm_fwht=1,
+    hex_fa_select=-1,
+)
+```
+
+```bash
+geniex-py chat /path/to/model.gguf --device llama_cpp:HTP0 --n-ctx 32768 \
+    --n-batch 2048 --n-ubatch 128 \
+    --hex-mm-select 3 --hex-mm-fwht 1
+```
+
+Android applications must configure the engine before `GenieXSdk.init()`
+registers `libgeniex_plugin_llama_cpp.so`:
+
+```kotlin
+val sdk = GenieXSdk.getInstance()
+check(sdk.setLlamaCppHexagonConfig(3, 1, -1) == 0)
+sdk.init(applicationContext)
+
+val config = ModelConfig(
+    nCtx = 32768,
+    nBatch = 2048,
+    nUBatch = 128,
+    nGpuLayers = -1,
+    power_mode = "burst",
+)
+```
+
+`-1` inherits the environment/backend default. Matmul and flash attention use
+`0=off`, `1=HVX`, `2=FP16 HMX`, `3=W8A8 HMX`; FWHT uses `0=off`, `1=on`.
 
 The same initialization rule applies to direct llama.cpp C API users: set the environment before backend registration, put the registered `HTP0` device in a null-terminated `llama_model_params.devices` array, set `n_gpu_layers=-1`, and set context `n_ctx=32768`, `n_batch=2048`, `n_ubatch` to the validated value, `flash_attn_type=LLAMA_FLASH_ATTN_TYPE_ENABLED`, and `type_k=type_v=GGML_TYPE_F16`.
