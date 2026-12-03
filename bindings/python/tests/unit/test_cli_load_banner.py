@@ -70,7 +70,7 @@ def test_chat_forwards_hmx_and_batch_options(monkeypatch, capsys):
             '--n-batch',
             '2048',
             '--n-ubatch',
-            '128',
+            '1024',
             '--hex-mm-select',
             '3',
             '--hex-mm-fwht',
@@ -81,7 +81,7 @@ def test_chat_forwards_hmx_and_batch_options(monkeypatch, capsys):
     )
     assert rc == 0
     assert options['n_batch'] == 2048
-    assert options['n_ubatch'] == 128
+    assert options['n_ubatch'] == 1024
     assert options['hex_mm_select'] == 3
     assert options['hex_mm_fwht'] == 1
     assert options['hex_fa_select'] == 2

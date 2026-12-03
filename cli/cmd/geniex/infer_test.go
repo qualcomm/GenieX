@@ -56,10 +56,10 @@ func TestHmxBatchFlags(t *testing.T) {
 	oldBatch, oldUbatch := batch, ubatch
 	t.Cleanup(func() { batch, ubatch = oldBatch, oldUbatch })
 
-	if err := modelLoadFlags.Parse([]string{"--batch", "2048", "--ubatch", "128"}); err != nil {
+	if err := modelLoadFlags.Parse([]string{"--batch", "2048", "--ubatch", "1024"}); err != nil {
 		t.Fatal(err)
 	}
-	if batch != 2048 || ubatch != 128 {
+	if batch != 2048 || ubatch != 1024 {
 		t.Fatalf("batch flags parsed as batch=%d ubatch=%d", batch, ubatch)
 	}
 }

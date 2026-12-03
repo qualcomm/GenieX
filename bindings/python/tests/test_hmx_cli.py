@@ -12,7 +12,7 @@ def test_hmx_and_batch_flags():
             '--n-batch',
             '2048',
             '--n-ubatch',
-            '128',
+            '1024',
             '--hex-mm-select',
             '3',
             '--hex-mm-fwht',
@@ -21,5 +21,5 @@ def test_hmx_and_batch_flags():
             '2',
         ]
     )
-    assert (args.n_batch, args.n_ubatch) == (2048, 128)
+    assert (args.n_batch, args.n_ubatch) == (2048, 1024)
     assert (args.hex_mm_select, args.hex_mm_fwht, args.hex_fa_select) == (3, 1, 2)
