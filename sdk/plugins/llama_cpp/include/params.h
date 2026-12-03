@@ -54,9 +54,9 @@ void apply_iq9_npu_ubatch(
 class Threadpools;
 
 // warmup_context(), retrying at a smaller ubatch. HTP buffers are mapped on first use, so a compute buffer that does
-// not fit next to the weights only fails here (e.g. Gemma4-26B on X2 Elite at 1024). On NPU with n_ubatch unset,
-// recreate ctx at half the ubatch (down to 128) and retry; otherwise rethrow. Returns the warmed-up ctx (possibly a
-// new one), or nullptr if recreating it failed.
+// not fit next to the weights only fails here (e.g. Gemma4-26B on X2 Elite at 1024). On NPU with n_ubatch unset, warm
+// up with a full ubatch of tokens, and on failure recreate ctx at half the ubatch (down to 128) and retry; otherwise
+// rethrow. Returns the warmed-up ctx (possibly a new one), or nullptr if recreating it failed.
 llama_context* warmup_with_ubatch_fallback(llama_model* model, llama_context* ctx, llama_context_params& cpar,
     const geniex_ModelConfig& config, Device device, const Threadpools& pools);
 
@@ -123,8 +123,9 @@ common_params_sampling build_sampling_params(const geniex_SamplerConfig* cfg);
 bool copy_chat_template_grammar(const common_params_sampling& sampling, geniex_ChatTemplateGrammar* output);
 void free_chat_template_grammar(geniex_ChatTemplateGrammar* grammar);
 
-// Like common_init_from_model: one empty decode maps lazily-mapped backend buffers at load, not in the first request.
-void warmup_context(const llama_model* model, llama_context* ctx);
+// Like common_init_from_model: one throwaway decode maps lazily-mapped backend buffers at load, not in the first
+// request. Decodes at least n_tokens_min tokens (clamped to n_batch and n_ctx), since some buffers scale with it.
+void warmup_context(const llama_model* model, llama_context* ctx, uint32_t n_tokens_min = 0);
 
 // Copy the FFI tool-calling fields of a chat message onto a common_chat_msg.
 // Templates need tool_calls structurally, not as assistant text: most render a

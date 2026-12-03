@@ -165,7 +165,7 @@ llama_context_params build_context_params(const geniex_ModelConfig& config, int3
     return cpar;
 }
 
-void warmup_context(const llama_model* model, llama_context* ctx) {
+void warmup_context(const llama_model* model, llama_context* ctx, uint32_t n_tokens_min) {
     if (llama_model_has_encoder(model) || !llama_model_has_decoder(model)) return;
 
     const llama_vocab*       vocab = llama_model_get_vocab(model);
@@ -173,9 +173,10 @@ void warmup_context(const llama_model* model, llama_context* ctx) {
     if (llama_vocab_bos(vocab) != LLAMA_TOKEN_NULL) tokens.push_back(llama_vocab_bos(vocab));
     if (llama_vocab_eos(vocab) != LLAMA_TOKEN_NULL) tokens.push_back(llama_vocab_eos(vocab));
     if (tokens.empty()) tokens.push_back(0);
+    if (tokens.size() < n_tokens_min) tokens.resize(n_tokens_min, tokens.back());
 
     // llama_decode asserts n_tokens <= n_batch, so clamp like common_init_from_params does.
-    const auto n_tokens = std::min<size_t>(tokens.size(), llama_n_batch(ctx));
+    const auto n_tokens = std::min<size_t>({tokens.size(), llama_n_batch(ctx), llama_n_ctx(ctx)});
     if (llama_decode(ctx, llama_batch_get_one(tokens.data(), static_cast<int32_t>(n_tokens))) != 0) {
         GENIEX_LOG_WARN("model warmup decode failed");
     }
@@ -528,12 +529,15 @@ void apply_iq9_npu_ubatch(const Iq9NpuLayout& layout, const geniex_ModelConfig& 
 llama_context* warmup_with_ubatch_fallback(llama_model* model, llama_context* ctx, llama_context_params& cpar,
     const geniex_ModelConfig& config, Device device, const Threadpools& pools) {
     constexpr uint32_t kMinUbatch = 128;  // Linux NPU default
+    const bool         ladder     = device == Device::NPU && config.n_ubatch <= 0;
     for (;;) {
         try {
-            warmup_context(model, ctx);
+            // A two-token warmup can pass while a full ubatch still fails to map (Gemma4-E4B on IQ9 at 512), so the
+            // retry only helps if the warmup decodes as many tokens as a prefill chunk.
+            warmup_context(model, ctx, ladder ? cpar.n_ubatch : 0);
             return ctx;
         } catch (const std::exception& e) {
-            if (device != Device::NPU || config.n_ubatch > 0 || cpar.n_ubatch <= kMinUbatch) throw;
+            if (!ladder || cpar.n_ubatch <= kMinUbatch) throw;
             const uint32_t failed = cpar.n_ubatch;
             cpar.n_ubatch         = std::max(kMinUbatch, cpar.n_ubatch / 2);
             GENIEX_LOG_WARN("NPU: warmup at n_ubatch {} failed ({}); retrying at {}", failed, e.what(), cpar.n_ubatch);
