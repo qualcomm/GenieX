@@ -165,22 +165,21 @@ Run the same model with `--device cpu`, `--device npu`, and `--device hybrid` to
 On supported Snapdragon targets, use the `llama_cpp` plugin's Hexagon controls to compare W8A8 INT HMX with and without the online block-32 FWHT rotation. The example below uses one logical device spanning both NPUs on IQ9.
 
 ```bash bash
-export GGML_HEXAGON_DEVICES='HTP0[0-1]'
-export GGML_HEXAGON_NHMX=1
-export GGML_HEXAGON_RT_REPACK=1
-export GGML_HEXAGON_OPLOWER=1
-
 MODEL=/path/to/model.gguf
 PROMPT=/path/to/prompt.txt
 
 # INT HMX
 "$BENCH" --plugin llama_cpp --device npu --device-id HTP0 \
+  --devices 'HTP0[0-1]' --hex-nhmx 1 \
+  --hex-rt-repack 1 --hex-oplower 1 \
   -m "$MODEL" --prompt-file "$PROMPT" \
   -c 32768 -ub 128 -n 128 -r 5 --power-mode burst \
   --hex-mm-select 3 --hex-mm-fwht 0
 
 # INT HMX + FWHT
 "$BENCH" --plugin llama_cpp --device npu --device-id HTP0 \
+  --devices 'HTP0[0-1]' --hex-nhmx 1 \
+  --hex-rt-repack 1 --hex-oplower 1 \
   -m "$MODEL" --prompt-file "$PROMPT" \
   -c 32768 -ub 128 -n 128 -r 5 --power-mode burst \
   --hex-mm-select 3 --hex-mm-fwht 1
