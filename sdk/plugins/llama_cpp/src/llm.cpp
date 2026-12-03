@@ -87,7 +87,6 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
     std::optional<common_params_speculative> spar = build_speculative_params(config);
 
     llama_context_params cpar = build_context_params(config, /*n_ctx_default=*/4096, device, spar ? &*spar : nullptr);
-    apply_iq9_npu_ubatch(iq9, config, this->model, cpar);
     if (device == Device::GPU) {
         char arch[32] = {};
         llama_model_meta_val_str(this->model, "general.architecture", arch, sizeof(arch));
