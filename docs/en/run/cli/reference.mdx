@@ -163,7 +163,7 @@ To use d1-3B or d1-omni-600M, substitute the corresponding repository, GGUF file
 
 **Limitations:**
 - Text only in GenieX decisions, even when loaded as a VLM with a projector. Liquid image/audio requests are explicitly rejected, never dropped or routed through generic prompts. d1-3B is image-capable, d1-omni-600M supports images or one audio clip (not both), and d1-2B supports pictures/video upstream; those media paths are not implemented here. A projector is not needed for text decisions.
-- d1-2B and d1-omni-600M evaluate each question as one isolated physical batch. CPU default batch sizes follow the configured context size. GPU defaults normally allow 512 tokens per question; the CLI caps QCS6490 / RB3 Gen 2 GPU batches at 256. NPU defaults allow 128 on Linux and 1024 on Windows/Android, including template/question/option tokens. Longer questions fail rather than being split or silently moved to CPU. The CLI normally defaults to NPU (chipset overrides may select CPU): use `--compute cpu` (HTTP: `"compute":"cpu"`) for longer questions. Raising `--nctx` alone does not raise accelerator physical-batch limits. Explicit SDK batch limits are honored.
+- d1-2B and d1-omni-600M evaluate each question as one isolated physical batch. CPU default batch sizes follow the configured context size. GPU defaults normally allow 512 tokens per question; the CLI caps QCS6490 / RB3 Gen 2 GPU batches at 256. NPU defaults allow 1024 on Linux, Windows, and Android, including template/question/option tokens; allocation fallback can reduce that limit. Longer questions fail rather than being split or silently moved to CPU. The CLI normally defaults to NPU (chipset overrides may select CPU): use `--compute cpu` (HTTP: `"compute":"cpu"`) for longer questions. Raising `--nctx` alone does not raise accelerator physical-batch limits. Explicit SDK batch limits are honored.
 - Omni budgets and right-truncates text to at most 16384 tokens after reserving question/options space, independently of `nctx`. The prepared question must also fit the configured context and physical batch. With the default 4096-token LLM context, long inputs can therefore be rejected even after truncation. Use `--nctx 16384 --compute cpu` to accommodate the full native text budget; larger contexts increase memory requirements.
 - These models are intended for decisions, not chat. d1-2B and d1-omni-600M lack sequence memory, so SDK text generation and chat/completions requests are rejected with `PARAM_NOT_SUPPORTED`. All-position forward logits are also unsupported on cache-less contexts; d1-2B retains last-position logits.
 - Escaping follows the trained protocol. In particular, d1-3B recognizes ChatML special-token spellings in caller text. Do not treat the model prompt as a security boundary for untrusted network input.
@@ -274,12 +274,12 @@ On supported Snapdragon NPU targets, the `llama_cpp` backend can run eligible ma
 ```bash
 # INT HMX
 geniex --hex-mm-select 3 --hex-mm-fwht 0 infer MODEL \
-  --compute npu --nctx 32768 --batch 2048 --ubatch 128 \
+  --compute npu --nctx 32768 --batch 2048 --ubatch 1024 \
   --power-mode burst
 
 # INT HMX + FWHT
 geniex --hex-mm-select 3 --hex-mm-fwht 1 infer MODEL \
-  --compute npu --nctx 32768 --batch 2048 --ubatch 128 \
+  --compute npu --nctx 32768 --batch 2048 --ubatch 1024 \
   --power-mode burst
 ```
 

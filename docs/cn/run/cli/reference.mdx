@@ -220,12 +220,12 @@ geniex --log debug list
 ```bash
 # INT HMX
 geniex --hex-mm-select 3 --hex-mm-fwht 0 infer MODEL \
-  --compute npu --nctx 32768 --batch 2048 --ubatch 128 \
+  --compute npu --nctx 32768 --batch 2048 --ubatch 1024 \
   --power-mode burst
 
 # INT HMX + FWHT
 geniex --hex-mm-select 3 --hex-mm-fwht 1 infer MODEL \
-  --compute npu --nctx 32768 --batch 2048 --ubatch 128 \
+  --compute npu --nctx 32768 --batch 2048 --ubatch 1024 \
   --power-mode burst
 ```
 

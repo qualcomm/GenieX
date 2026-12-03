@@ -25,7 +25,7 @@ cd third-party/llama.cpp
 HMX_MODEL=/path/to/gemma-4-E2B-q4-qat.gguf
 HMX_PROMPT=/path/to/prompt-4k.txt
 HMX_TARGET=linux:user@iq9
-HMX_UBATCH=128
+HMX_UBATCH=1024
 
 run_hmx() {
     python3 scripts/snapdragon/run.py --target "$HMX_TARGET" \
@@ -45,7 +45,7 @@ run_hmx 3 0  # W8A8 HMX
 
 For a Linux device reached through ADB, set `HMX_TARGET=linux:adb`. The runner converts the registration layout `HTP0[0-1]` to the model's device name `HTP0`; bracket notation belongs to `GGML_HEXAGON_DEVICES`, not `llama_model_params.devices`.
 
-These reconstruct the engine settings, context, KV type and generation limit. The reported 841.52 / 667.27 / 610.39 ms prompt timings cannot establish the original microbatch, attention engine, thread count, polling mode, or exact prompt. Use the original values for a timing reproduction. `128` is GenieX's existing Linux NPU microbatch default; increase it explicitly only after verifying buffer allocation and output quality on the target.
+These reconstruct the engine settings, context, KV type and generation limit. The reported 841.52 / 667.27 / 610.39 ms prompt timings cannot establish the original microbatch, attention engine, thread count, polling mode, or exact prompt. Use the original values for a timing reproduction. `1024` is GenieX's NPU microbatch default on Linux, Windows, and Android. Leaving `n_ubatch` unset allows allocation fallback to retry smaller batches; an explicit value is honored.
 
 ## GenieX C API benchmark
 
@@ -65,7 +65,7 @@ HMX_PROMPT=/path/to/prompt-4k.txt
 bench_hmx() {
     ./bin/geniex-bench --plugin llama_cpp --device npu --device-id HTP0 \
         -m "$HMX_MODEL" --prompt-file "$HMX_PROMPT" \
-        -c 32768 -ub 128 -n 128 -r 5 --power-mode burst \
+        -c 32768 -ub 1024 -n 128 -r 5 --power-mode burst \
         --hex-mm-select "$1" --hex-mm-fwht "$2"
 }
 
@@ -108,7 +108,7 @@ int32_t create_hmx_model(const char* path, geniex_LLM** handle) {
     input.device_id = "HTP0";
     input.config.n_ctx = 32768;
     input.config.n_batch = 2048;
-    input.config.n_ubatch = 128;
+    input.config.n_ubatch = 1024;
     input.config.n_gpu_layers = -1;
     input.config.power_mode = GENIEX_POWER_MODE_BURST;
     rc = geniex_llm_create(&input, handle);
@@ -127,10 +127,10 @@ setting when comparing matmul only.
 
 ```bash
 geniex --hex-mm-select 2 --hex-mm-fwht 0 --hex-fa-select 2 infer MODEL \
-    --compute npu --nctx 32768 --batch 2048 --ubatch 128 --power-mode burst
+    --compute npu --nctx 32768 --batch 2048 --ubatch 1024 --power-mode burst
 
 geniex --hex-mm-select 3 --hex-mm-fwht 1 infer MODEL \
-    --compute npu --nctx 32768 --batch 2048 --ubatch 128 --power-mode burst
+    --compute npu --nctx 32768 --batch 2048 --ubatch 1024 --power-mode burst
 ```
 
 Python accepts the controls in `from_pretrained()` and in the `geniex-py chat`
@@ -144,7 +144,7 @@ model = AutoModelForCausalLM.from_pretrained(
     device_map="llama_cpp:HTP0",
     n_ctx=32768,
     n_batch=2048,
-    n_ubatch=128,
+    n_ubatch=1024,
     power_mode="burst",
     hex_mm_select=3,
     hex_mm_fwht=1,
@@ -154,7 +154,7 @@ model = AutoModelForCausalLM.from_pretrained(
 
 ```bash
 geniex-py chat /path/to/model.gguf --device llama_cpp:HTP0 --n-ctx 32768 \
-    --n-batch 2048 --n-ubatch 128 \
+    --n-batch 2048 --n-ubatch 1024 \
     --hex-mm-select 3 --hex-mm-fwht 1
 ```
 
@@ -169,7 +169,7 @@ sdk.init(applicationContext)
 val config = ModelConfig(
     nCtx = 32768,
     nBatch = 2048,
-    nUBatch = 128,
+    nUBatch = 1024,
     nGpuLayers = -1,
     power_mode = "burst",
 )
