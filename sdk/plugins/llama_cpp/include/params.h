@@ -32,11 +32,11 @@ const char* linux_hexagon_devices();
 bool iq9_hexagon_layout();
 
 // Defaults that go with an IQ9 layer split. tensor_split is empty (even split) or llama_max_devices() long, and must
-// outlive the load since mpar.tensor_split points into it. n_ubatch is 0 when no split was picked. no_host is set for
+// outlive the load since mpar.tensor_split points into it. split is false when no split was picked. no_host is set for
 // models with per-layer embeddings (Gemma4-E2B/E4B), too large for the first session's HTP host buffer.
 struct Iq9NpuLayout {
-    uint32_t           n_ubatch = 0;
-    bool               no_host  = false;
+    bool               split   = false;
+    bool               no_host = false;
     std::vector<float> tensor_split;
 };
 
@@ -46,8 +46,8 @@ struct Iq9NpuLayout {
 // it. Leaves explicit device lists alone.
 Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, const char* model_path);
 
-// Set cpar.n_ubatch to the layout's, unless the caller set n_ubatch, capped so the last session's logits rows still
-// map. Call after the model is loaded (needs its vocab size).
+// With a layer split and n_ubatch unset, halve cpar.n_ubatch until the last session's logits rows map, so the warmup
+// fallback skips sizes known to fail. Call after the model is loaded (needs its vocab size).
 void apply_iq9_npu_ubatch(
     const Iq9NpuLayout& layout, const geniex_ModelConfig& config, const llama_model* model, llama_context_params& cpar);
 

@@ -485,12 +485,10 @@ Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, 
     GENIEX_LOG_INFO("IQ9 NPU: {} MiB model, layer-splitting across {}", size >> 20, devices);
     selection = std::move(*split);
 
-    // Start the split at the ubatch it is fastest at instead of the NPU default of 1024
-    // (Qwen3-30B-A3B 4K prompt: 102 tok/s at 128 -> ~193 at 768; 4B/8B/9B: +10-15% at 512, larger is no faster).
     // On the seven-way split the last session also holds the output layer, whose ubatch x vocab logits buffer
     // (~450 MiB at 768 for Qwen3) no longer maps next to a full share of layers under GGML_HEXAGON_MBUF 64,64:
     // give it 0.3 of a share. See qcom-ai-hub/geniex#1863.
-    layout.n_ubatch = all ? 768 : 512;
+    layout.split = true;
     if (all) {
         const size_t n_split = selection.size() - 1;  // drop the null terminator
         layout.tensor_split.assign(llama_max_devices(), 0.0f);
@@ -510,12 +508,12 @@ Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, 
 
 void apply_iq9_npu_ubatch(const Iq9NpuLayout& layout, const geniex_ModelConfig& config, const llama_model* model,
     llama_context_params& cpar) {
-    if (layout.n_ubatch == 0 || config.n_ubatch > 0 || !model) return;
+    if (!layout.split || config.n_ubatch > 0 || !model) return;
     // The last session maps its compute buffer, logits rows included, as one block; past ~640 MiB that fails
     // (Qwen3.5-9B's 248k vocab at 1024 needs ~970 MiB). Halve the ubatch until the logits rows fit.
     constexpr uint64_t kMaxLogitsBytes = 640ull << 20;
     const uint64_t     n_vocab         = static_cast<uint64_t>(llama_vocab_n_tokens(llama_model_get_vocab(model)));
-    uint32_t           ubatch          = std::min(layout.n_ubatch, cpar.n_batch);
+    uint32_t           ubatch          = std::min(cpar.n_ubatch, cpar.n_batch);
     auto               logits_bytes    = [&](uint32_t ub) {
         const uint32_t rows = cpar.n_outputs_max > 0 ? std::min(ub, cpar.n_outputs_max) : ub;
         return rows * n_vocab * sizeof(float);
