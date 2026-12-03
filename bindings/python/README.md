@@ -3,6 +3,9 @@
 Python bindings for the **GenieX SDK** — run LLMs and VLMs locally on
 Qualcomm platforms (CPU, GPU, Hexagon NPU) with a single `pip install`.
 
+For FP16 HMX, W8A8 HMX, and FWHT configuration, see the
+[llama.cpp Hexagon engine guide](../../sdk/plugins/llama_cpp/README.md#geniex-cli-python-and-android).
+
 ## Install
 
 Pick a distribution based on which native backend you need. Three

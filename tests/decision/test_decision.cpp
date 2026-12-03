@@ -523,9 +523,9 @@ void inference(const char* path) {
     input.state = state.c_str();
     if (results[0]["type"] != "lfm2-d1") {
         auto safety_defaults     = cparams;
-        safety_defaults.n_ubatch = 128;
+        safety_defaults.n_ubatch = 1024;
         geniex::configure_decision_context(model.get(), safety_defaults, true, false);
-        check(safety_defaults.n_ubatch == 128, "accelerator microbatch safety default retained");
+        check(safety_defaults.n_ubatch == 1024, "accelerator microbatch safety default retained");
         // A deliberately small physical batch must fail before the runtime's
         // non-causal assertion, not silently split the native forward pass.
         ctx.reset();

@@ -166,6 +166,14 @@ class geniex_ModelConfig(Structure):
     ]
 
 
+class geniex_LlamaCppHexagonConfig(Structure):
+    _fields_ = [
+        ('mm_select', c_int32),
+        ('mm_fwht', c_int32),
+        ('fa_select', c_int32),
+    ]
+
+
 # ---------------------------------------------------------------------------
 # KV cache
 # ---------------------------------------------------------------------------

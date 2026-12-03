@@ -160,6 +160,34 @@ import Feedback from "/snippets/page-feedback.mdx";
 
 <Note>Qualcomm AI Hub 模型（`--plugin qairt`）仅支持 NPU——`--device cpu`、`gpu` 或 `hybrid` 会被静默转换为 `npu`。</Note>
 
+## **对比 INT HMX 与 INT HMX + FWHT**
+
+在支持的骁龙目标上，可使用 `llama_cpp` plugin 的 Hexagon 控制项，对比 W8A8 INT HMX 与启用在线 block-32 FWHT 旋转后的性能。以下示例在 IQ9 上将两个 NPU 注册为一个逻辑设备。
+
+```bash bash
+export GGML_HEXAGON_DEVICES='HTP0[0-1]'
+export GGML_HEXAGON_NHMX=1
+export GGML_HEXAGON_RT_REPACK=1
+export GGML_HEXAGON_OPLOWER=1
+
+MODEL=/path/to/model.gguf
+PROMPT=/path/to/prompt.txt
+
+# INT HMX
+"$BENCH" --plugin llama_cpp --device npu --device-id HTP0 \
+  -m "$MODEL" --prompt-file "$PROMPT" \
+  -c 32768 -ub 128 -n 128 -r 5 --power-mode burst \
+  --hex-mm-select 3 --hex-mm-fwht 0
+
+# INT HMX + FWHT
+"$BENCH" --plugin llama_cpp --device npu --device-id HTP0 \
+  -m "$MODEL" --prompt-file "$PROMPT" \
+  -c 32768 -ub 128 -n 128 -r 5 --power-mode burst \
+  --hex-mm-select 3 --hex-mm-fwht 1
+```
+
+由于 Hexagon 引擎设置在整个进程范围内生效，请分别启动两次命令。进行公平 A/B 对比时，只修改 `--hex-mm-fwht`，并保持模型、提示词、上下文、microbatch、生成长度、重复次数、电源模式和 flash attention 设置完全相同。HMX 主要影响 prompt evaluation；非常小的矩阵乘法 batch 仍可能使用 HVX。
+
 ## **解读测试结果**
 
 每行 `[ok  ]` 输出包含三个指标：
