@@ -267,6 +267,24 @@ Control model loading, context, and generation limits.
 | `--sliding-window` | — | `false` | (`qairt` only) Evict the oldest context above a small anchored prefix instead of erroring when the context length is exceeded, letting the conversation continue. |
 | `--power-mode` | string | `burst` | HTP power/clock-management mode, shared by `qairt` and `llama_cpp`: `low_power_saver`, `power_saver`, `high_power_saver`, `low_balanced`, `balanced`, `high_performance`, `sustained_high_performance`, `burst`. |
 
+### Hexagon INT HMX and FWHT
+
+On supported Snapdragon NPU targets, the `llama_cpp` backend can run eligible matrix multiplications with W8A8 INT HMX. Use `--hex-mm-select 3`; set `--hex-mm-fwht 0` for INT HMX alone or `--hex-mm-fwht 1` to add the online block-32 FWHT rotation.
+
+```bash
+# INT HMX
+geniex --hex-mm-select 3 --hex-mm-fwht 0 infer MODEL \
+  --compute npu --nctx 32768 --batch 2048 --ubatch 128 \
+  --power-mode burst
+
+# INT HMX + FWHT
+geniex --hex-mm-select 3 --hex-mm-fwht 1 infer MODEL \
+  --compute npu --nctx 32768 --batch 2048 --ubatch 128 \
+  --power-mode burst
+```
+
+These settings are process-wide and must be applied before the first model load. For a fair comparison, run each configuration in a separate process and keep the model, prompt, context, batch sizes, power mode, and flash-attention setting unchanged. The controls apply only to `llama_cpp`; unsupported operations continue to use the backend's normal fallback path.
+
 ### Increasing the context length
 
 The context window (`--nctx`) is how much the model can hold at once. When a conversation grows past it you get a *context length exceeded* error. How to raise it depends on the runtime:
@@ -299,6 +317,9 @@ See the [Benchmarking tutorial](/en/tutorials/benchmarking) for download instruc
 | `--temperature` | plugin default | Sampling temperature. `0` = greedy. |
 | `--seed` | `42` | Random seed for prefill token generation. |
 | `--power-mode` | `burst` | HTP power/clock-management mode, shared by `qairt` and `llama_cpp`. |
+| `--hex-mm-select` | inherit | Hexagon matmul engine: `0` off, `1` HVX, `2` FP16 HMX, `3` W8A8 INT HMX (`llama_cpp` only). |
+| `--hex-mm-fwht` | inherit | W8A8 INT HMX block-32 FWHT rotation: `0` off, `1` on (`llama_cpp` only). |
+| `--hex-fa-select` | inherit | Hexagon flash-attention engine: `0` off, `1` HVX, `2` FP16 HMX, `3` W8A8 HMX (`llama_cpp` only). |
 | `--output-json` | — | Write per-cell JSON with aggregated stats to this path. |
 | `--matrix-file` | — | TSV file (`cell_id`, `plugin`, `device`, `model`) to run multiple cells in one session. |
 | `--output-json-dir` | — | Output directory for matrix-mode JSON files. |

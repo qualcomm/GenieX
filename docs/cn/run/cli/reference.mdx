@@ -213,6 +213,24 @@ geniex --log debug list
 | `--sliding-window` | — | `false` | （仅 `qairt`）当上下文长度超限时，驱逐锚定前缀之外最旧的上下文，而不是报错，从而让对话继续。 |
 | `--power-mode` | string | `burst` | HTP 电源/时钟管理模式，`qairt` 与 `llama_cpp` 共用：`low_power_saver`、`power_saver`、`high_power_saver`、`low_balanced`、`balanced`、`high_performance`、`sustained_high_performance`、`burst`。 |
 
+### Hexagon INT HMX 与 FWHT
+
+在支持的骁龙 NPU 目标上，`llama_cpp` 后端可使用 W8A8 INT HMX 执行符合条件的矩阵乘法。设置 `--hex-mm-select 3`，并使用 `--hex-mm-fwht 0` 运行纯 INT HMX，或使用 `--hex-mm-fwht 1` 启用在线 block-32 FWHT 旋转。
+
+```bash
+# INT HMX
+geniex --hex-mm-select 3 --hex-mm-fwht 0 infer MODEL \
+  --compute npu --nctx 32768 --batch 2048 --ubatch 128 \
+  --power-mode burst
+
+# INT HMX + FWHT
+geniex --hex-mm-select 3 --hex-mm-fwht 1 infer MODEL \
+  --compute npu --nctx 32768 --batch 2048 --ubatch 128 \
+  --power-mode burst
+```
+
+这些设置在进程范围内生效，必须在首次加载模型之前配置。进行公平对比时，请分别启动独立进程，并保持模型、提示词、上下文、batch 大小、电源模式和 flash attention 设置不变。这些控制项仅适用于 `llama_cpp`；不支持的算子仍使用后端的常规 fallback 路径。
+
 ### 增大上下文长度
 
 上下文窗口（`--nctx`）是模型一次能容纳的内容上限。当对话增长超过该上限时会报 *context length exceeded* 错误。如何增大取决于运行时：
@@ -226,6 +244,16 @@ geniex --log debug list
 - **Qualcomm AI Engine Direct (NPU)：** 上下文长度**固化在编译好的模型包中**，运行时无法抬升——`--nctx` 不生效。可改用：
   - 加 `--sliding-window` 以在超限后继续对话：驱逐锚定前缀之外最旧的上下文，而不是报错。
   - 如需真正更大的窗口，请从 [Qualcomm AI Hub](https://aihub.qualcomm.com/models/) 获取按更长上下文编译的模型包。参见 [Qualcomm AI Engine Direct 运行环境限制](/cn/get-started/platforms#运行环境限制)。
+
+## **`geniex-bench`**
+
+`geniex-bench` 是独立于 `geniex` CLI 的基准测试程序，可直接通过 GenieX C API 测量 TTFT、prefill 和 decode 速度。下载与完整使用方法参见[基准测试教程](/cn/tutorials/benchmarking)。与 HMX 相关的参数如下：
+
+| 标志 | 默认值 | 说明 |
+|---|---|---|
+| `--hex-mm-select` | 继承 | Hexagon 矩阵乘法引擎：`0` 关闭、`1` HVX、`2` FP16 HMX、`3` W8A8 INT HMX（仅 `llama_cpp`）。 |
+| `--hex-mm-fwht` | 继承 | W8A8 INT HMX block-32 FWHT 旋转：`0` 关闭、`1` 开启（仅 `llama_cpp`）。 |
+| `--hex-fa-select` | 继承 | Hexagon flash attention 引擎：`0` 关闭、`1` HVX、`2` FP16 HMX、`3` W8A8 HMX（仅 `llama_cpp`）。 |
 
 ## **实用命令**
 
