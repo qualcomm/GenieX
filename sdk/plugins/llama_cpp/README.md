@@ -8,7 +8,7 @@ Checked against vendored llama.cpp `ee4671584cbb7da8a281e7ee846c61083fb63f58`, w
 | W8A8 HMX, 2K groups | `--hex-mm-select 3 --hex-mm-fwht 0` | `GGML_HEXAGON_MM_SELECT=3 GGML_HEXAGON_MM_FWHT=0` |
 | W8A8 HMX, 2K groups + FWHT | `--hex-mm-select 3 --hex-mm-fwht 1` | `GGML_HEXAGON_MM_SELECT=3 GGML_HEXAGON_MM_FWHT=1` |
 
-The current defaults are HMX enabled (`GGML_HEXAGON_NHMX=1`), W8A8 matmul (`MM_SELECT=3`), FWHT off, runtime weight repacking on (`RT_REPACK=1`), and FP16 internal tensor lowering (`OPLOWER=1`). The model remains its original GGUF quantization; W8A8 weights and activations are prepared at runtime. Eligible operations use W8A8; unsupported shapes and operations requesting F32 accumulation can use FP16 HMX or other fallbacks.
+GenieX defaults to FP16 HMX matmul and attention (`MM_SELECT=2`, `FA_SELECT=2`), preserving the SDK's precision when the vendored backend changes its defaults. Explicit options or environment settings can opt into W8A8. Upstream defaults to W8A8 matmul (`MM_SELECT=3`) and attention (`FA_SELECT=3`). HMX is enabled (`GGML_HEXAGON_NHMX=1`), FWHT is off, runtime weight repacking is on (`RT_REPACK=1`), and FP16 internal tensor lowering is enabled (`OPLOWER=1`). The model remains its original GGUF quantization; W8A8 weights and activations are prepared at runtime. Eligible operations use W8A8; unsupported shapes and operations requesting F32 accumulation can use FP16 HMX or other fallbacks.
 
 The "2K" is the fixed 2048-element K quantization group in [matmul-ops.h](../../../third-party/llama.cpp/ggml/src/ggml-hexagon/htp/matmul-ops.h), independent of `n_ubatch`. FWHT applies an online block-32 rotation before quantization. Matmul batches with `M <= 4` use HVX, so these switches primarily affect prompt evaluation.
 
@@ -74,7 +74,7 @@ bench_hmx 3 1
 bench_hmx 3 0
 ```
 
-`geniex-bench` passes these options through `geniex_set_llama_cpp_hexagon_config()` before `geniex_init()`; the plugin applies them in its own runtime before backend registration. This also works on Windows, where an executable and plugin DLL may use separate C runtimes. Omitted engine options preserve the caller's environment and upstream defaults. They apply to the whole process, including every matrix cell. Compare profiles using separate invocations.
+`geniex-bench` passes these options through `geniex_set_llama_cpp_hexagon_config()` before `geniex_init()`; the plugin applies them in its own runtime before backend registration. This also works on Windows, where an executable and plugin DLL may use separate C runtimes. Omitted engine options preserve the caller's environment, then use GenieX's FP16 HMX default. They apply to the whole process, including every matrix cell. Compare profiles using separate invocations.
 
 `--prompt-file` uses the file verbatim; add `--chat-template` if the original run templated it. Without a prompt file, `-p 3912` gives exactly 3912 random input token IDs, useful for throughput testing but a different workload. The SDK uses FP16 K and V cache defaults and enables flash attention on NPU. `-ub` changes the existing `geniex_ModelConfig.n_ubatch` field; the logical batch remains the SDK default of 2048. Keeping `-ub 0` allows its model-specific defaults and allocation fallback.
 
@@ -175,7 +175,7 @@ val config = ModelConfig(
 )
 ```
 
-`-1` inherits the environment/backend default. Matmul and flash attention use
+`-1` inherits the environment, then GenieX's FP16 HMX default. Matmul and flash attention use
 `0=off`, `1=HVX`, `2=FP16 HMX`, `3=W8A8 HMX`; FWHT uses `0=off`, `1=on`.
 
 The same initialization rule applies to direct llama.cpp C API users: set the environment before backend registration, put the registered `HTP0` device in a null-terminated `llama_model_params.devices` array, set `n_gpu_layers=-1`, and set context `n_ctx=32768`, `n_batch=2048`, `n_ubatch` to the validated value, `flash_attn_type=LLAMA_FLASH_ATTN_TYPE_ENABLED`, and `type_k=type_v=GGML_TYPE_F16`.

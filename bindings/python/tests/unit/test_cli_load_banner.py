@@ -6,7 +6,6 @@ from ``model._meta`` instead of calling ``resolve_device_map`` a second time."""
 
 from __future__ import annotations
 
-import argparse
 import re
 
 from geniex import cli as cli_module
@@ -22,50 +21,67 @@ class _FakeLLM:
         pass
 
 
-def _run_chat(monkeypatch, capsys, meta):
+def _run_chat(monkeypatch, capsys, meta, extra_args=()):
     monkeypatch.setattr(cli_module, '_ensure_downloaded', lambda *a, **kw: None)
-    monkeypatch.setattr(
-        cli_module.AutoModelForCausalLM,
-        'from_pretrained',
-        classmethod(lambda cls, *a, **kw: _FakeLLM(meta)),
-    )
+    loads = []
+
+    def from_pretrained(cls, *a, **kw):
+        loads.append(kw)
+        return _FakeLLM(meta)
+
+    monkeypatch.setattr(cli_module.AutoModelForCausalLM, 'from_pretrained', classmethod(from_pretrained))
     monkeypatch.setattr(cli_module, '_run_turn', lambda *a, **kw: None)
 
-    args = argparse.Namespace(
-        model='org/repo',
-        quant=None,
-        hub=None,
-        display_name=None,
-        chipset=None,
-        local_path=None,
-        device='auto',
-        n_ctx=0,
-        prompt='hi',
-        system=None,
-        max_tokens=8,
-        temperature=0.0,
+    args = cli_module._build_parser().parse_args(
+        ['chat', 'org/repo', '--prompt', 'hi', '--max-tokens', '8', *extra_args]
     )
     rc = cli_module._cmd_chat(args)
     out = ANSI_RE.sub('', capsys.readouterr().out)
-    return rc, out
+    return rc, out, loads[0]
 
 
 def test_banner_prints_backend_and_device_from_meta(monkeypatch, capsys):
-    rc, out = _run_chat(monkeypatch, capsys, {'backend': 'llama_cpp', 'device': 'HTP0'})
+    rc, out, _ = _run_chat(monkeypatch, capsys, {'backend': 'llama_cpp', 'device': 'HTP0'})
     assert rc == 0
     assert 'done (llm,' in out
     assert 'llama_cpp:HTP0' in out
 
 
 def test_banner_falls_back_to_args_device_when_meta_missing(monkeypatch, capsys):
-    rc, out = _run_chat(monkeypatch, capsys, None)
+    rc, out, _ = _run_chat(monkeypatch, capsys, None)
     assert rc == 0
     assert 'done (llm,' in out
     assert 'auto' in out
 
 
 def test_banner_uses_backend_only_when_device_missing(monkeypatch, capsys):
-    rc, out = _run_chat(monkeypatch, capsys, {'backend': 'qairt', 'device': None})
+    rc, out, _ = _run_chat(monkeypatch, capsys, {'backend': 'qairt', 'device': None})
     assert rc == 0
     assert 'qairt' in out
     assert 'qairt:' not in out
+
+
+def test_chat_forwards_hmx_and_batch_options(monkeypatch, capsys):
+    rc, _, options = _run_chat(
+        monkeypatch,
+        capsys,
+        None,
+        [
+            '--n-batch',
+            '2048',
+            '--n-ubatch',
+            '128',
+            '--hex-mm-select',
+            '3',
+            '--hex-mm-fwht',
+            '1',
+            '--hex-fa-select',
+            '2',
+        ],
+    )
+    assert rc == 0
+    assert options['n_batch'] == 2048
+    assert options['n_ubatch'] == 128
+    assert options['hex_mm_select'] == 3
+    assert options['hex_mm_fwht'] == 1
+    assert options['hex_fa_select'] == 2

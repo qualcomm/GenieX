@@ -30,7 +30,11 @@
 
 namespace {
 
-void set_hexagon_option(const char* name, int32_t value) {
+void set_hexagon_option(const char* name, int32_t value, int32_t default_value = -1) {
+    if (value < 0) {
+        if (std::getenv(name)) return;
+        value = default_value;
+    }
     if (value < 0) return;
     const char text[] = {static_cast<char>('0' + value), '\0'};
 #if defined(_WIN32)
@@ -45,9 +49,10 @@ void apply_hexagon_config() {
     if (geniex_get_llama_cpp_hexagon_config(&config) != GENIEX_SUCCESS) {
         throw std::runtime_error("failed to read llama.cpp Hexagon configuration");
     }
-    set_hexagon_option("GGML_HEXAGON_MM_SELECT", config.mm_select);
+    // Keep FP16 HMX as the SDK default; INT8 HMX is an explicit accuracy/performance choice.
+    set_hexagon_option("GGML_HEXAGON_MM_SELECT", config.mm_select, 2);
     set_hexagon_option("GGML_HEXAGON_MM_FWHT", config.mm_fwht);
-    set_hexagon_option("GGML_HEXAGON_FA_SELECT", config.fa_select);
+    set_hexagon_option("GGML_HEXAGON_FA_SELECT", config.fa_select, 2);
 }
 
 void ggml_to_geniex_log(ggml_log_level l, const char* t, void*) {
