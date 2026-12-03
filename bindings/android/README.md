@@ -4,6 +4,9 @@
 
 Android bindings provide a Kotlin API for GenieX using a JNI bridge pattern with 4 layers:
 
+For FP16 HMX, W8A8 HMX, and FWHT setup before plugin registration, see the
+[llama.cpp Hexagon engine guide](../../sdk/plugins/llama_cpp/README.md#geniex-cli-python-and-android).
+
 ```
 ┌─────────────────────────────────────────────────────────┐
 │ Layer 4: Public API (Kotlin)                          │

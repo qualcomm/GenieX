@@ -341,6 +341,11 @@ def _cmd_chat(args: argparse.Namespace) -> int:
         precision=args.quant,
         device_map=args.device,
         n_ctx=args.n_ctx,
+        n_batch=args.n_batch,
+        n_ubatch=args.n_ubatch,
+        hex_mm_select=args.hex_mm_select,
+        hex_mm_fwht=args.hex_mm_fwht,
+        hex_fa_select=args.hex_fa_select,
     )
     elapsed = time.monotonic() - t0
     is_vlm = isinstance(model, GenieXVLM)
@@ -557,6 +562,11 @@ def _build_parser() -> argparse.ArgumentParser:
     chat.add_argument('--max-tokens', type=int, default=512)
     chat.add_argument('--temperature', type=float, default=0.7)
     chat.add_argument('--n-ctx', type=int, default=0, help='Context length (0 = model default)')
+    chat.add_argument('--n-batch', type=int, default=0, help='Logical batch size (0 = SDK default)')
+    chat.add_argument('--n-ubatch', type=int, default=0, help='Physical batch size (0 = SDK default)')
+    chat.add_argument('--hex-mm-select', type=int, choices=range(4), default=-1, metavar='N')
+    chat.add_argument('--hex-mm-fwht', type=int, choices=range(2), default=-1, metavar='N')
+    chat.add_argument('--hex-fa-select', type=int, choices=range(4), default=-1, metavar='N')
     chat.add_argument(
         '--device',
         default='auto',

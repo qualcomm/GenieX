@@ -20,10 +20,13 @@ import (
 )
 
 var (
-	dataDir    string
-	verbose    bool
-	skipUpdate bool
-	testMode   bool
+	dataDir     string
+	verbose     bool
+	skipUpdate  bool
+	testMode    bool
+	hexMMSelect int32
+	hexMMFWHT   int32
+	hexFASelect int32
 )
 
 // RootCmd builds the CLI command tree.
@@ -35,6 +38,14 @@ func RootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			if err := geniex_sdk.SetLlamaCppHexagonConfig(geniex_sdk.LlamaCppHexagonConfig{
+				MMSelect: hexMMSelect,
+				MMFWHT:   hexMMFWHT,
+				FASelect: hexFASelect,
+			}); err != nil {
+				return fmt.Errorf("configure llama.cpp Hexagon engines: %w", err)
+			}
+
 			// Re-apply now that --log is parsed; the main() call only saw GENIEX_LOG.
 			common.ApplyLogLevel()
 
@@ -105,6 +116,9 @@ func RootCmd() *cobra.Command {
 	rootCmd.PersistentFlags().BoolVarP(&skipUpdate, "skip-update", "", false, "Skip checking for updates")
 	rootCmd.PersistentFlags().BoolVarP(&testMode, "test-mode", "", false, "Enable test mode")
 	rootCmd.PersistentFlags().MarkHidden("test-mode")
+	rootCmd.PersistentFlags().Int32Var(&hexMMSelect, "hex-mm-select", -1, "llama_cpp Hexagon matmul: -1=inherit, 0=off, 1=HVX, 2=FP16 HMX, 3=W8A8 HMX")
+	rootCmd.PersistentFlags().Int32Var(&hexMMFWHT, "hex-mm-fwht", -1, "llama_cpp W8A8 HMX block-32 FWHT: -1=inherit, 0=off, 1=on")
+	rootCmd.PersistentFlags().Int32Var(&hexFASelect, "hex-fa-select", -1, "llama_cpp Hexagon flash attention: -1=inherit, 0=off, 1=HVX, 2=FP16 HMX, 3=W8A8 HMX")
 
 	rootCmd.Flags().BoolP("version", "v", false, "Print version information")
 

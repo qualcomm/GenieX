@@ -21,7 +21,8 @@ class QairtLlm : public ILlm {
     // Bundle's `genie.chat_template.default_system_prompt`.
     std::string default_system_prompt_;
 
-    bool is_first_turn_ = true;
+    // Full-history chat prompts must start from a fresh cache when generated.
+    std::string pending_chat_prompt_;
 
    public:
     virtual ~QairtLlm() override;

@@ -103,3 +103,9 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_geniex_sdk_GenieXSdk_getQairtRunti
     const char* result = geniex_get_qairt_runtime_path();
     return env->NewStringUTF(result ? result : "");
 }
+
+extern "C" JNIEXPORT jint JNICALL Java_com_geniex_sdk_GenieXSdk_setLlamaCppHexagonConfig(
+    JNIEnv*, jobject, jint mm_select, jint mm_fwht, jint fa_select) {
+    const geniex_LlamaCppHexagonConfig config = {mm_select, mm_fwht, fa_select};
+    return geniex_set_llama_cpp_hexagon_config(&config);
+}
