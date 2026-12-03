@@ -46,7 +46,7 @@ struct Iq9NpuLayout {
 // it. Leaves explicit device lists alone.
 Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, const char* model_path);
 
-// Raise cpar.n_ubatch to the layout's, unless the caller set n_ubatch, capped so the last session's logits rows still
+// Set cpar.n_ubatch to the layout's, unless the caller set n_ubatch, capped so the last session's logits rows still
 // map. Call after the model is loaded (needs its vocab size).
 void apply_iq9_npu_ubatch(
     const Iq9NpuLayout& layout, const geniex_ModelConfig& config, const llama_model* model, llama_context_params& cpar);

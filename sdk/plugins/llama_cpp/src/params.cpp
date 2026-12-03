@@ -96,11 +96,11 @@ std::optional<common_params_speculative> build_speculative_params(const geniex_M
 
 llama_context_params build_context_params(const geniex_ModelConfig& config, int32_t n_ctx_default, Device device,
     const common_params_speculative* spec, OutputReservation output_reservation) {
-    // Linux NPU (IQ9/IQ8) is pinned to 128: ggml-hexagon's per-ubatch compute buffer can fail to
-    // fastrpc_mmap as one contiguous block at larger sizes on these HTP targets, independent of
-    // n_batch/n_ctx. See qcom-ai-hub/geniex#1683.
+    // NPU starts at 1024 everywhere. ggml-hexagon's per-ubatch buffers can fail to fastrpc_mmap at that size
+    // (model- and device-dependent, e.g. Gemma4-E4B on IQ9), and warmup_with_ubatch_fallback() halves it
+    // until they map. See qcom-ai-hub/geniex#1683.
     static const uint32_t ubatch_matrix[3][3] = {
-        {2048, 512, 128},   // Linux
+        {2048, 512, 1024},  // Linux
         {2048, 512, 1024},  // Windows
         {1024, 512, 1024}   // Android
     };
@@ -485,8 +485,8 @@ Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, 
     GENIEX_LOG_INFO("IQ9 NPU: {} MiB model, layer-splitting across {}", size >> 20, devices);
     selection = std::move(*split);
 
-    // The Linux NPU default ubatch of 128 leaves most of the prefill on the table once the model is split
-    // (Qwen3-30B-A3B 4K prompt: 102 -> ~193 tok/s at 768; 4B/8B/9B: +10-15% at 512, larger is no faster).
+    // Start the split at the ubatch it is fastest at instead of the NPU default of 1024
+    // (Qwen3-30B-A3B 4K prompt: 102 tok/s at 128 -> ~193 at 768; 4B/8B/9B: +10-15% at 512, larger is no faster).
     // On the seven-way split the last session also holds the output layer, whose ubatch x vocab logits buffer
     // (~450 MiB at 768 for Qwen3) no longer maps next to a full share of layers under GGML_HEXAGON_MBUF 64,64:
     // give it 0.3 of a share. See qcom-ai-hub/geniex#1863.
@@ -521,14 +521,14 @@ void apply_iq9_npu_ubatch(const Iq9NpuLayout& layout, const geniex_ModelConfig& 
         return rows * n_vocab * sizeof(float);
     };
     while (ubatch > 128 && logits_bytes(ubatch) > kMaxLogitsBytes) ubatch /= 2;
-    if (ubatch <= cpar.n_ubatch) return;
+    if (ubatch == cpar.n_ubatch) return;
     GENIEX_LOG_INFO("IQ9 NPU: n_ubatch {} -> {} for the layer split", cpar.n_ubatch, ubatch);
     cpar.n_ubatch = ubatch;
 }
 
 llama_context* warmup_with_ubatch_fallback(llama_model* model, llama_context* ctx, llama_context_params& cpar,
     const geniex_ModelConfig& config, Device device, const Threadpools& pools) {
-    constexpr uint32_t kMinUbatch = 128;  // Linux NPU default
+    constexpr uint32_t kMinUbatch = 128;
     const bool         ladder     = device == Device::NPU && config.n_ubatch <= 0;
     for (;;) {
         try {
