@@ -521,7 +521,8 @@ def get_qairt_runtime_path() -> str:
 def set_llama_cpp_hexagon_config(mm_select: int = -1, mm_fwht: int = -1, fa_select: int = -1) -> None:
     """Select llama.cpp Hexagon engines before runtime initialization.
 
-    ``-1`` inherits the environment, then the SDK default (FP16 HMX). Matmul and flash-attention
+    ``-1`` inherits the environment, then the SDK default (W8A8 HMX matmul; upstream's
+    flash-attention default). Matmul and flash-attention
     accept 0=off, 1=HVX, 2=FP16 HMX, 3=W8A8 HMX; FWHT accepts 0 or 1.
     """
     _ensure_bound()
