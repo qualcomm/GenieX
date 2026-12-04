@@ -159,6 +159,11 @@ enable_testing()
 #   ubatch fallback (warmup_with_ubatch_fallback) aborts instead of retrying.
 #   It also signals the cross-session fences in the dropped batch, or a peer
 #   HTP session of a layer split waits on them forever.
+# * llama-hexagon-remap-on-mmap-failure.patch unmaps a session's buffers and maps
+#   them again largest first when one fails to map. Buffers map lazily per op
+#   batch, so a large one first used late (the output weight) can find the IOVA
+#   space fragmented although everything fits in that order (Qwen3.5-4B on both
+#   IQ9 NPUs at n_ubatch 1024).
 # * llama-opencl-adreno-cpy-constreg.patch works around an Adreno OpenCL
 #   compiler crash: kernel_cpy_f32_f32_pack's min(ne00, get_local_size(0))
 #   emits an IMINrr with two constant-class operands, which the driver's
@@ -187,7 +192,8 @@ if(GENIEX_PLUGIN_LLAMA_CPP)
         list(APPEND _LLAMA_PATCHES
             "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-release-sessions.patch"
             "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-power-mode-setter.patch"
-            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-drop-batch-on-mmap-failure.patch")
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-drop-batch-on-mmap-failure.patch"
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-remap-on-mmap-failure.patch")
     endif()
     if(GGML_OPENCL)
         list(APPEND _LLAMA_PATCHES
