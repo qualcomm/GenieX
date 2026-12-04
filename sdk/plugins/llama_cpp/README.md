@@ -8,7 +8,7 @@ Checked against vendored llama.cpp `ee4671584cbb7da8a281e7ee846c61083fb63f58`, w
 | W8A8 HMX, 2K groups | `--hex-mm-select 3 --hex-mm-fwht 0` | `GGML_HEXAGON_MM_SELECT=3 GGML_HEXAGON_MM_FWHT=0` |
 | W8A8 HMX, 2K groups + FWHT | `--hex-mm-select 3 --hex-mm-fwht 1` | `GGML_HEXAGON_MM_SELECT=3 GGML_HEXAGON_MM_FWHT=1` |
 
-GenieX defaults to FP16 HMX matmul and attention (`MM_SELECT=2`, `FA_SELECT=2`), preserving the SDK's precision when the vendored backend changes its defaults. Explicit options or environment settings can opt into W8A8. Upstream defaults to W8A8 matmul (`MM_SELECT=3`) and attention (`FA_SELECT=3`). HMX is enabled (`GGML_HEXAGON_NHMX=1`), FWHT is off, runtime weight repacking is on (`RT_REPACK=1`), and FP16 internal tensor lowering is enabled (`OPLOWER=1`). The model remains its original GGUF quantization; W8A8 weights and activations are prepared at runtime. Eligible operations use W8A8; unsupported shapes and operations requesting F32 accumulation can use FP16 HMX or other fallbacks.
+GenieX defaults to W8A8 HMX matmul (`MM_SELECT=3`), matching upstream. Pass `--hex-mm-select 2` or set `GGML_HEXAGON_MM_SELECT=2` for FP16 HMX. Flash attention is left to upstream's default (`FA_SELECT=3`, lowered to FP16 HMX on v73 hardware with multiple sessions, such as IQ9). HMX is enabled (`GGML_HEXAGON_NHMX=1`), FWHT is off, runtime weight repacking is on (`RT_REPACK=1`), and FP16 internal tensor lowering is enabled (`OPLOWER=1`). The model remains its original GGUF quantization; W8A8 weights and activations are prepared at runtime. Eligible operations use W8A8; unsupported shapes and operations requesting F32 accumulation can use FP16 HMX or other fallbacks.
 
 The "2K" is the fixed 2048-element K quantization group in [matmul-ops.h](../../../third-party/llama.cpp/ggml/src/ggml-hexagon/htp/matmul-ops.h), independent of `n_ubatch`. FWHT applies an online block-32 rotation before quantization. Matmul batches with `M <= 4` use HVX, so these switches primarily affect prompt evaluation.
 
@@ -175,7 +175,7 @@ val config = ModelConfig(
 )
 ```
 
-`-1` inherits the environment, then GenieX's FP16 HMX default. Matmul and flash attention use
+`-1` inherits the environment, then the SDK default (W8A8 HMX matmul; flash attention follows upstream). Matmul and flash attention use
 `0=off`, `1=HVX`, `2=FP16 HMX`, `3=W8A8 HMX`; FWHT uses `0=off`, `1=on`.
 
 The same initialization rule applies to direct llama.cpp C API users: set the environment before backend registration, put the registered `HTP0` device in a null-terminated `llama_model_params.devices` array, set `n_gpu_layers=-1`, and set context `n_ctx=32768`, `n_batch=2048`, `n_ubatch` to the validated value, `flash_attn_type=LLAMA_FLASH_ATTN_TYPE_ENABLED`, and `type_k=type_v=GGML_TYPE_F16`.

@@ -49,10 +49,12 @@ void apply_hexagon_config() {
     if (geniex_get_llama_cpp_hexagon_config(&config) != GENIEX_SUCCESS) {
         throw std::runtime_error("failed to read llama.cpp Hexagon configuration");
     }
-    // Keep FP16 HMX as the SDK default; INT8 HMX is an explicit accuracy/performance choice.
-    set_hexagon_option("GGML_HEXAGON_MM_SELECT", config.mm_select, 2);
+    // Matmul defaults to W8A8 INT HMX (as upstream does); pass mm_select=2 or GGML_HEXAGON_MM_SELECT=2 for FP16 HMX.
+    // FWHT and flash attention stay with upstream's defaults, including its FP16 attention fallback on v73
+    // multi-session setups (IQ9), which an explicit FA_SELECT here would bypass.
+    set_hexagon_option("GGML_HEXAGON_MM_SELECT", config.mm_select, 3);
     set_hexagon_option("GGML_HEXAGON_MM_FWHT", config.mm_fwht);
-    set_hexagon_option("GGML_HEXAGON_FA_SELECT", config.fa_select, 2);
+    set_hexagon_option("GGML_HEXAGON_FA_SELECT", config.fa_select);
 }
 
 void ggml_to_geniex_log(ggml_log_level l, const char* t, void*) {
