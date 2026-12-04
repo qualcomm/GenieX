@@ -24,6 +24,9 @@ enum class Device { CPU, GPU, NPU };
 
 std::optional<std::vector<ggml_backend_dev_t>> resolve_devices(const char* device_id);
 
+// True on IQ9 (QCS9075).
+bool iq9_host();
+
 // Default GGML_HEXAGON_DEVICES on Linux (non-Android) hosts. Dual-NPU targets get two devices that each row-split
 // across both NPUs; IQ9 (QCS9075) additionally exposes single sessions for select_iq9_npu_devices.
 const char* linux_hexagon_devices();

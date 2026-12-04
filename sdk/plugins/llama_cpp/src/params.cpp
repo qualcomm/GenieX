@@ -435,13 +435,20 @@ std::optional<std::vector<ggml_backend_dev_t>> resolve_devices(const char* devic
 // on NSP1, for layer-splitting models too large for one session.
 constexpr const char* kIq9HexagonDevices = "HTP0[0-1:0],HTP1[0:1],HTP2[0:2],HTP3[0:3],HTP4[1:1],HTP5[1:2],HTP6[1:3]";
 
+bool iq9_host() {
+    static const bool iq9 = [] {
+        char* chipset = nullptr;
+        geniex_model_detect_chipset(/*offline=*/1, &chipset);
+        const bool match = chipset && std::string_view(chipset) == "qualcomm-qcs9075";
+        if (chipset) geniex_free(chipset);
+        return match;
+    }();
+    return iq9;
+}
+
 const char* linux_hexagon_devices() {
     if (!std::filesystem::exists("/dev/fastrpc-cdsp1")) return "2";
-    char* chipset = nullptr;
-    geniex_model_detect_chipset(/*offline=*/1, &chipset);
-    const bool iq9 = chipset && std::string_view(chipset) == "qualcomm-qcs9075";
-    if (chipset) geniex_free(chipset);
-    return iq9 ? kIq9HexagonDevices : "HTP0[0-1:0],HTP1[0-1:1]";
+    return iq9_host() ? kIq9HexagonDevices : "HTP0[0-1:0],HTP1[0-1:1]";
 }
 
 bool iq9_hexagon_layout() {
