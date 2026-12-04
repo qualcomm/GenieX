@@ -50,10 +50,11 @@ void apply_hexagon_config() {
         throw std::runtime_error("failed to read llama.cpp Hexagon configuration");
     }
     // Matmul defaults to W8A8 INT HMX (as upstream does); pass mm_select=2 or GGML_HEXAGON_MM_SELECT=2 for FP16 HMX.
-    // FWHT and flash attention stay with upstream's defaults, including its FP16 attention fallback on v73
-    // multi-session setups (IQ9), which an explicit FA_SELECT here would bypass.
+    // FWHT is pinned off (upstream's current default) so W8A8 stays plain 2K-group INT HMX. Flash attention stays
+    // with upstream's default, including its FP16 fallback on v73 multi-session setups (IQ9), which an explicit
+    // FA_SELECT here would bypass.
     set_hexagon_option("GGML_HEXAGON_MM_SELECT", config.mm_select, 3);
-    set_hexagon_option("GGML_HEXAGON_MM_FWHT", config.mm_fwht);
+    set_hexagon_option("GGML_HEXAGON_MM_FWHT", config.mm_fwht, 0);
     set_hexagon_option("GGML_HEXAGON_FA_SELECT", config.fa_select);
 }
 
