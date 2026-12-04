@@ -44,8 +44,8 @@ struct Iq9NpuLayout {
 
 // IQ9: an HTP session maps only ~1 GiB, so a >= 2 GiB model on the default HTP0 fails to load. When the caller asked
 // for plain `npu` (selection is just HTP0) and the IQ9 default layout is in effect, replace the selection with a
-// layer split over the single sessions sized to the model file, and return the tensor split / host-buffer setting that go
-// with it. Leaves explicit device lists alone.
+// layer split over the single sessions sized to the model file, and return the tensor split / host-buffer setting that
+// go with it. Leaves explicit device lists alone.
 Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, const char* model_path);
 
 class Threadpools;
