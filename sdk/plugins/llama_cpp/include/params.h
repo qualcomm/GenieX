@@ -24,6 +24,9 @@ enum class Device { CPU, GPU, NPU };
 
 std::optional<std::vector<ggml_backend_dev_t>> resolve_devices(const char* device_id);
 
+// True on IQ9 (QCS9075).
+bool iq9_host();
+
 // Default GGML_HEXAGON_DEVICES on Linux (non-Android) hosts. Dual-NPU targets get two devices that each row-split
 // across both NPUs; IQ9 (QCS9075) additionally exposes single sessions for select_iq9_npu_devices.
 const char* linux_hexagon_devices();
@@ -32,31 +35,25 @@ const char* linux_hexagon_devices();
 bool iq9_hexagon_layout();
 
 // Defaults that go with an IQ9 layer split. tensor_split is empty (even split) or llama_max_devices() long, and must
-// outlive the load since mpar.tensor_split points into it. n_ubatch is 0 when no split was picked. no_host is set for
-// models with per-layer embeddings (Gemma4-E2B/E4B), too large for the first session's HTP host buffer.
+// outlive the load since mpar.tensor_split points into it. no_host is set for models with per-layer embeddings
+// (Gemma4-E2B/E4B), too large for the first session's HTP host buffer.
 struct Iq9NpuLayout {
-    uint32_t           n_ubatch = 0;
-    bool               no_host  = false;
+    bool               no_host = false;
     std::vector<float> tensor_split;
 };
 
 // IQ9: an HTP session maps only ~1 GiB, so a >= 2 GiB model on the default HTP0 fails to load. When the caller asked
 // for plain `npu` (selection is just HTP0) and the IQ9 default layout is in effect, replace the selection with a
-// layer split over the single sessions sized to the model file, and return the ubatch / tensor split that go with
-// it. Leaves explicit device lists alone.
+// layer split over the single sessions sized to the model file, and return the tensor split / host-buffer setting that
+// go with it. Leaves explicit device lists alone.
 Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, const char* model_path);
-
-// Raise cpar.n_ubatch to the layout's, unless the caller set n_ubatch, capped so the last session's logits rows still
-// map. Call after the model is loaded (needs its vocab size).
-void apply_iq9_npu_ubatch(
-    const Iq9NpuLayout& layout, const geniex_ModelConfig& config, const llama_model* model, llama_context_params& cpar);
 
 class Threadpools;
 
 // warmup_context(), retrying at a smaller ubatch. HTP buffers are mapped on first use, so a compute buffer that does
-// not fit next to the weights only fails here (e.g. Gemma4-26B on X2 Elite at 1024). On NPU with n_ubatch unset,
-// recreate ctx at half the ubatch (down to 128) and retry; otherwise rethrow. Returns the warmed-up ctx (possibly a
-// new one), or nullptr if recreating it failed.
+// not fit next to the weights only fails here (e.g. Gemma4-26B on X2 Elite at 1024). On NPU with n_ubatch unset, warm
+// up with a full ubatch of tokens, and on failure recreate ctx at half the ubatch (down to 128) and retry; otherwise
+// rethrow. Returns the warmed-up ctx (possibly a new one), or nullptr if recreating it failed.
 llama_context* warmup_with_ubatch_fallback(llama_model* model, llama_context* ctx, llama_context_params& cpar,
     const geniex_ModelConfig& config, Device device, const Threadpools& pools);
 
@@ -123,8 +120,9 @@ common_params_sampling build_sampling_params(const geniex_SamplerConfig* cfg);
 bool copy_chat_template_grammar(const common_params_sampling& sampling, geniex_ChatTemplateGrammar* output);
 void free_chat_template_grammar(geniex_ChatTemplateGrammar* grammar);
 
-// Like common_init_from_model: one empty decode maps lazily-mapped backend buffers at load, not in the first request.
-void warmup_context(const llama_model* model, llama_context* ctx);
+// Like common_init_from_model: one throwaway decode maps lazily-mapped backend buffers at load, not in the first
+// request. Decodes at least n_tokens_min tokens (clamped to n_batch and n_ctx), since some buffers scale with it.
+void warmup_context(const llama_model* model, llama_context* ctx, uint32_t n_tokens_min = 0);
 
 // Copy the FFI tool-calling fields of a chat message onto a common_chat_msg.
 // Templates need tool_calls structurally, not as assistant text: most render a

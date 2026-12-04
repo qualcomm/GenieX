@@ -1,0 +1,67 @@
+--- a/ggml/src/ggml-hexagon/ggml-hexagon.cpp
++++ b/ggml/src/ggml-hexagon/ggml-hexagon.cpp
+@@ -381,6 +381,7 @@
+     void flush_pending(bool all = true);
+ 
+     void mmap_buffers();
++    void remap_buffers();
+     void clone_buffer(const ggml_hexagon_shared_buffer*);
+     void release_buffer(const ggml_hexagon_shared_buffer*);
+     void unclone_buffer(const ggml_hexagon_shared_buffer*);
+@@ -2142,9 +2143,54 @@
+             }
+             return a->sess->domain_id < b->sess->domain_id;
+         });
+-        for (auto * sbuf : sorted) {
+-            sbuf->mmap();
++        try {
++            for (auto * sbuf : sorted) {
++                sbuf->mmap();
++            }
++        } catch (const std::runtime_error &) {
++            // geniex: buffers map lazily, one batch at a time, so a large buffer first used late (e.g. the output
++            // weight) can find the IOVA space too fragmented by the ones mapped before it, although everything fits
++            // when mapped largest first. Unmap all and map them again in that order, once in-flight batches are done.
++            remap_buffers();
++        }
++    }
++}
++
++void ggml_hexagon_session::remap_buffers() {
++    flush_pending(true);
++
++    std::vector<ggml_hexagon_shared_buffer *> all;
++    auto collect = [&](ggml_hexagon_session * sess) {
++        for (auto * sbuf : sess->buffers) {
++            all.push_back(sbuf);
++        }
++        for (auto & [fd, clone] : sess->cloned_buffers) {
++            all.push_back(clone.get());
+         }
++    };
++    collect(this);
++    for (auto & sub : this->mdev.sessions) {
++        collect(sub.get());
++    }
++
++    // Pinned buffers are mapped at allocation and never remapped.
++    all.erase(std::remove_if(all.begin(), all.end(), [](const auto * b) { return b->pinned; }), all.end());
++    for (auto * sbuf : all) {
++        sbuf->unmap();
++    }
++
++    std::sort(all.begin(), all.end(), [](const auto * a, const auto * b) {
++        if (a->size() != b->size()) {
++            return a->size() > b->size();
++        }
++        if (a->fd() != b->fd()) {
++            return a->fd() < b->fd();
++        }
++        return a->sess->domain_id < b->sess->domain_id;
++    });
++    GGML_LOG_INFO("ggml-hex: %s remapping %zu buffers largest first\n", this->c_name(), all.size());
++    for (auto * sbuf : all) {
++        sbuf->mmap();
+     }
+ }
+ 

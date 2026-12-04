@@ -117,7 +117,9 @@ class LlamaPlugin : public Plugin {
             // Format is <dyn>,<static>,<total> (llama.cpp 9c2e0e491); a single value only caps the
             // dynamic (compute) buffers and leaves weights/KV at 1 GiB, so set both.
             // See qcom-ai-hub/geniex#1683.
-            setenv("GGML_HEXAGON_MBUF", "64,64", 1);
+            // IQ9 takes 128 MiB compute chunks: with 64 the compute buffer of Qwen3.5-4B on both NPUs at n_ubatch
+            // 1024 grows from 158 to 204 MiB and no longer fits next to the weights.
+            setenv("GGML_HEXAGON_MBUF", geniex::iq9_host() ? "128,64" : "64,64", 1);
 #endif
         }
 

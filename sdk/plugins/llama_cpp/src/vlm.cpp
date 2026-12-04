@@ -106,7 +106,6 @@ int32_t LlamaVlm::create(const geniex_VlmCreateInput* input) {
     const int32_t        n_ctx_default = device == Device::NPU ? 4096 : 16384;
     llama_context_params cpar =
         build_context_params(config, n_ctx_default, device, nullptr, OutputReservation::LastPerSequence);
-    apply_iq9_npu_ubatch(iq9, config, this->model, cpar);
     // Preserve accelerator microbatch safety limits as in the LLM path.
     configure_decision_context(this->model, cpar, config.n_batch <= 0, config.n_ubatch <= 0 && device == Device::CPU);
     this->ctx = llama_init_from_model(this->model, cpar);

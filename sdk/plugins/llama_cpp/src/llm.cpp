@@ -86,8 +86,12 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
     // needs its rollback snapshots and per-draft logits rows sized up front.
     std::optional<common_params_speculative> spar = build_speculative_params(config);
 
-    llama_context_params cpar = build_context_params(config, /*n_ctx_default=*/4096, device, spar ? &*spar : nullptr);
-    apply_iq9_npu_ubatch(iq9, config, this->model, cpar);
+    // NPU: reserve only the last logits row. With n_batch rows the logits alone take n_ubatch * n_vocab floats of the
+    // compute buffer (~970 MiB for Qwen3.5-4B at 1024), too large to map on IQ9. forward_logits chunks to fit.
+    const OutputReservation reservation =
+        device == Device::NPU ? OutputReservation::LastPerSequence : OutputReservation::Batch;
+    llama_context_params cpar =
+        build_context_params(config, /*n_ctx_default=*/4096, device, spar ? &*spar : nullptr, reservation);
     if (device == Device::GPU) {
         char arch[32] = {};
         llama_model_meta_val_str(this->model, "general.architecture", arch, sizeof(arch));
@@ -99,7 +103,8 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
     // Keep accelerator microbatch safety limits; only CPU defaults expand to
     // hold an entire non-causal question. Explicit SDK limits remain honored.
     configure_decision_context(this->model, cpar, config.n_batch <= 0, config.n_ubatch <= 0 && device == Device::CPU);
-    this->ctx = llama_init_from_model(this->model, cpar);
+    this->n_outputs_max = cpar.n_outputs_max;
+    this->ctx           = llama_init_from_model(this->model, cpar);
     if (!this->ctx) {
         return GENIEX_ERROR_COMMON_MODEL_LOAD;
     }
@@ -634,10 +639,13 @@ int32_t LlamaLlm::forward_logits(const geniex_LlmForwardLogitsInput* input, geni
     std::vector<float> all_logits;
     all_logits.reserve(static_cast<size_t>(all_positions ? n_tok : 1) * n_vocab);
 
+    // Every position is an output row, so a chunk must fit the context's reserved rows.
+    const int chunk = all_positions && this->n_outputs_max > 0 ? std::min<int>(n_batch, this->n_outputs_max) : n_batch;
+
     int32_t     rc    = GENIEX_SUCCESS;
-    llama_batch batch = llama_batch_init(n_batch, 0, 1);
-    for (int start = 0; start < n_tok; start += n_batch) {
-        const int n    = std::min(n_batch, n_tok - start);
+    llama_batch batch = llama_batch_init(chunk, 0, 1);
+    for (int start = 0; start < n_tok; start += chunk) {
+        const int n    = std::min(chunk, n_tok - start);
         batch.n_tokens = n;
         for (int j = 0; j < n; j++) {
             const int abs_pos  = start + j;
