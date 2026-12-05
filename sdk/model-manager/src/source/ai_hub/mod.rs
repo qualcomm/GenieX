@@ -241,9 +241,10 @@ pub(crate) fn parse_archive_metadata(bytes: &[u8]) -> (Option<ModelType>, String
     (model_type, precision)
 }
 
-/// `GENERATIVE_AI` also covers VLMs such as Qwen2.5-VL, so info.json text breaks the tie.
+/// `GENERATIVE_AI` also covers VLMs. Use the catalog tag before falling back to info.json text.
 fn classify_ai_hub(info: Option<&InfoJson>, entry: &ManifestModelEntry) -> ModelType {
-    if entry.domain == "MODEL_DOMAIN_MULTIMODAL" {
+    if entry.domain == "MODEL_DOMAIN_MULTIMODAL" || entry.tags.iter().any(|t| t == "MODEL_TAG_VLM")
+    {
         return ModelType::Vlm;
     }
     if let Some(info) = info {
