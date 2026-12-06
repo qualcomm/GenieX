@@ -594,7 +594,8 @@ typedef struct {
     // Speculative decoding (llama_cpp only; ignored by qairt). Disabled when
     // spec_type is NULL/""/"none". One or comma-separated llama.cpp type names,
     // chained by llama.cpp's fixed priority:
-    //   draft models: "draft-mtp", "draft-eagle3", "draft-simple" (need spec_draft_model)
+    //   draft models: "draft-mtp", "draft-eagle3", "draft-simple", "draft-dflash",
+    //     "draft-dspark", "draft-dflash2", "draft-lilicorr" (need spec_draft_model)
     //   self-speculative (no draft model): "ngram-simple", "ngram-map-k",
     //     "ngram-map-k4v", "ngram-mod", "ngram-cache"
     const char* spec_type;         // speculative type(s), "" / "none" = disabled

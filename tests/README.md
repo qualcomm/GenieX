@@ -8,7 +8,7 @@ tests/
 ├── assets/                # Real test images (quality_dog.jpg + NOTICE.md)
 ├── qdc/                   # QDC device dispatcher + per-platform entry scripts
 ├── test_api.py            # SDK metadata + resolve APIs (no model required)
-├── test_llama_cpp.py      # llama_cpp plugin — LLM + VLM + precision + MTP
+├── test_llama_cpp.py      # llama_cpp plugin — LLM + VLM + precision + speculative decoding
 ├── test_qairt.py          # qairt plugin     — LLM + VLM + precision
 ├── conftest.py            # Top-level fixtures (init, model paths, image)
 ├── pytest.ini             # Marker registry + suite discovery
@@ -31,6 +31,7 @@ model-manager-pull check that runs first:
 | `test_chat_template`               | ChatML sentinels, `enable_thinking`, tools list vs JSON string (llama_cpp: tool response).       |
 | `test_mtp_multi_turn`              | (llama_cpp only) same "Alice" convo with `spec_type='draft-mtp'`.                                |
 | `test_mtp_qwen35_cache_lifecycle`  | Qwen3.5 MTP stays active and matches clean greedy decoding after reset or prompt revision.      |
+| `test_dspark_generation`            | DSpark stays active and matches plain greedy decoding.                                          |
 
 Behavioural cases are parametrised over `(model, device_map)` pairs from
 `models.json`, so which backends run is a property of the model entry.
@@ -96,6 +97,8 @@ behavioural suite is a manifest edit. Loader: `tests/_models.py`.
 | `llama_cpp_mtp_target` | `google/gemma-4-26B-A4B-it-qat-q4_0-gguf` | npu | nightly |
 | `llama_cpp_mtp_qwen35` | `bartowski/Qwen_Qwen3.5-0.8B-GGUF` Q8_0, including its MTP head | cpu, npu | pr |
 | `llama_cpp_mtp_draft`  | `RachidAR/gemma-4-...-assistant-q4_0-gguf` | — (paired with the target) | nightly |
+| `llama_cpp_dspark_target` | `openbmb/MiniCPM-V-4.7-1B-gguf` Q4_0 | — (paired with the drafter) | nightly |
+| `llama_cpp_dspark_draft` | `openbmb/MiniCPM-V-4.7-1B-DSpark-gguf` Q8_0 | — (paired with the target) | nightly |
 | `qairt_llm`            | `qualcomm/Qwen3-4B` | npu | pr |
 | `qairt_vlm`            | `qualcomm/Qwen2.5-VL-7B-Instruct` | npu | pr |
 

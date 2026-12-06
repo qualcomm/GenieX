@@ -42,6 +42,8 @@ _LLM = primary('llama_cpp_llm')
 _VLM = primary('llama_cpp_vlm')
 _MTP_TARGET = primary('llama_cpp_mtp_target')
 _MTP_QWEN35 = primary('llama_cpp_mtp_qwen35')
+_DSPARK_TARGET = primary('llama_cpp_dspark_target')
+_DSPARK_DRAFT = primary('llama_cpp_dspark_draft')
 _LLM_MATRIX = matrix('llama_cpp_llm')
 _VLM_MATRIX = matrix('llama_cpp_vlm')
 # Scored against a cpu reference run of the primary model, so not matrix-driven.
@@ -448,6 +450,39 @@ def test_mtp_multi_turn(llama_cpp_mtp_paths, device_map):
     assert (
         'alice' in replies[-1].lower()
     ), f'device_map={device_map!r} expected reply to recall "Alice", got={replies[-1]!r}'
+
+
+@pytest.mark.llm
+@pytest.mark.nightly
+def test_dspark_generation(llama_cpp_dspark_paths):
+    target_path = llama_cpp_dspark_paths['target'].model_path
+    draft_path = llama_cpp_dspark_paths['draft'].model_path
+    prompt = 'The capital of France is'
+    generation = dict(
+        max_new_tokens=32,
+        temperature=GREEDY_TEMPERATURE,
+        seed=LLM_QUALITY_SEED,
+    )
+
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        target_path,
+        model_name=_DSPARK_TARGET.id,
+        device_map='llama_cpp:cpu',
+    ) as plain:
+        expected = plain.generate(prompt, **generation).text
+
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        target_path,
+        model_name=_DSPARK_TARGET.id,
+        device_map='llama_cpp:cpu',
+        spec_type='draft-dspark',
+        spec_draft_model=draft_path,
+        spec_n_max=15,
+    ) as llm:
+        out = llm.generate(prompt, **generation)
+
+    assert out.profile.draft_n_total > 0, 'DSpark was not active'
+    assert out.text == expected, 'DSpark output differs from plain greedy decoding'
 
 
 @pytest.mark.llm
