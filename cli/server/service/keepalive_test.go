@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	geniex_sdk "github.com/qualcomm/GenieX/bindings/go"
 	"github.com/qualcomm/GenieX/cli/server/middleware"
@@ -208,4 +209,13 @@ func TestStatusLifecycle(t *testing.T) {
 	if k.status != nil {
 		t.Errorf("setState on empty status must be a no-op")
 	}
+}
+
+// watchLoad reports a load that outlives the interval and stops once the load
+// returns.
+func TestWatchLoadStopsWhenLoadReturns(t *testing.T) {
+	stop := watchLoad("m", types.ModelParam{}, 5*time.Millisecond)
+	// Let the watcher tick at least once, then stop it; neither may block or panic.
+	time.Sleep(20 * time.Millisecond)
+	stop()
 }
