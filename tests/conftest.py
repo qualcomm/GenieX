@@ -121,6 +121,14 @@ def llama_cpp_mtp_paths(cached):
 
 
 @pytest.fixture(scope='session')
+def llama_cpp_dspark_paths(cached):
+    return {
+        'target': cached(primary('llama_cpp_dspark_target')),
+        'draft': cached(primary('llama_cpp_dspark_draft')),
+    }
+
+
+@pytest.fixture(scope='session')
 def llama_cpp_vlm_paths(cached):
     return cached(primary('llama_cpp_vlm'))
 

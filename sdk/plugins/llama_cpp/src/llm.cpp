@@ -970,7 +970,9 @@ int32_t LlamaLlm::setup_speculative(
     const geniex_ModelConfig& config, Device device, const char* device_id, common_params_speculative& spar) {
     const bool needs_draft = std::any_of(spar.types.begin(), spar.types.end(), [](common_speculative_type t) {
         return t == COMMON_SPECULATIVE_TYPE_DRAFT_MTP || t == COMMON_SPECULATIVE_TYPE_DRAFT_EAGLE3 ||
-               t == COMMON_SPECULATIVE_TYPE_DRAFT_SIMPLE;
+               t == COMMON_SPECULATIVE_TYPE_DRAFT_SIMPLE || t == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH ||
+               t == COMMON_SPECULATIVE_TYPE_DRAFT_DSPARK || t == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2 ||
+               t == COMMON_SPECULATIVE_TYPE_DRAFT_LILICORR;
     });
     const bool is_mtp =
         std::find(spar.types.begin(), spar.types.end(), COMMON_SPECULATIVE_TYPE_DRAFT_MTP) != spar.types.end();

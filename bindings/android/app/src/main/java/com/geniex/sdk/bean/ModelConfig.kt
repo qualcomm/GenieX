@@ -38,7 +38,8 @@ data class ModelConfig(
     val chat_template_content: String = "",
 
     /** Speculative decoding type(s), comma-separated (llama_cpp only; "" / "none" = disabled).
-     *  Draft models: "draft-mtp","draft-eagle3","draft-simple". Self-speculative: "ngram-*". */
+     *  Draft models include "draft-mtp", "draft-eagle3", "draft-simple", and the DFlash family.
+     *  Self-speculative: "ngram-*". */
     val spec_type: String = "",
 
     /** Draft GGUF for draft-* spec types ("" for ngram-* or when disabled) */
