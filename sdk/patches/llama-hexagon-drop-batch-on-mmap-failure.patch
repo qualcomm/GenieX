@@ -1,0 +1,50 @@
+diff --git a/ggml/src/ggml-hexagon/ggml-hexagon.cpp b/ggml/src/ggml-hexagon/ggml-hexagon.cpp
+index ddbd35a..717f9ba 100644
+--- a/ggml/src/ggml-hexagon/ggml-hexagon.cpp
++++ b/ggml/src/ggml-hexagon/ggml-hexagon.cpp
+@@ -1364,6 +1364,24 @@ struct ggml_hexagon_opbatch {
+ 
+     bool         last_op_fusable;
+ 
++    void signal_fences(uint32_t status) {
++        for (unsigned int i = 0; i < n_ops; i++) {
++            const htp_op_desc & o = h_ops[i];
++            uint16_t ti;
++            if (o.opcode == HTP_OP_CPY_FENCE) {
++                ti = o.src[1];
++            } else if (o.opcode == HTP_OP_FENCE && o.params[1] == 1) {
++                ti = o.src[0];
++            } else {
++                continue;
++            }
++            const htp_tensor & t = h_tens[ti];
++            auto * fence = reinterpret_cast<volatile std::atomic<uint32_t> *>(h_bufs[t.bi].base + t.data);
++            fence[1].store(status);
++            fence[0].store((uint32_t) o.params[0]);
++        }
++    }
++
+     void reset() {
+         n_bufs = 0;
+         n_tens = 0;
+@@ -1929,7 +1947,19 @@ void ggml_hexagon_session::flush_batch(size_t min_ops) {
+     if (op_batch->n_ops < min_ops) { return; }
+ 
+     op_batch->sort_buffers();
+-    this->mmap_buffers();
++    try {
++        this->mmap_buffers();
++    } catch (...) {
++        // geniex: drop the batch, or every later flush (including the one in
++        // ~llama_context) retries the failed mapping and throws out of a
++        // destructor. Peers may already have queued waits on fences this batch
++        // signals (layer-split copies), so signal them from the host first or
++        // those sessions never return. Report OK: a DSP error makes
++        // synchronize abort, and the throw already reports the failure.
++        op_batch->signal_fences(HTP_STATUS_OK);
++        op_batch->reset();
++        throw;
++    }
+ 
+     htp_opbatch_req req {};
+     dspqueue_buffer dbuf{};

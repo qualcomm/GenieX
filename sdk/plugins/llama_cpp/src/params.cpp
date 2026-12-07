@@ -96,8 +96,9 @@ std::optional<common_params_speculative> build_speculative_params(const geniex_M
 
 llama_context_params build_context_params(const geniex_ModelConfig& config, int32_t n_ctx_default, Device device,
     const common_params_speculative* spec, OutputReservation output_reservation) {
-    // Start NPU prefill at 1024 on every platform. If its compute buffer cannot be mapped,
-    // warmup_with_ubatch_fallback retries unset NPU batches at smaller sizes.
+    // NPU starts at 1024 everywhere. ggml-hexagon's per-ubatch buffers can fail to fastrpc_mmap at that size
+    // (model- and device-dependent, e.g. Gemma4-E4B on IQ9), and warmup_with_ubatch_fallback() halves it
+    // until they map. See qcom-ai-hub/geniex#1683.
     static const uint32_t ubatch_matrix[3][3] = {
         {2048, 512, 1024},  // Linux
         {2048, 512, 1024},  // Windows
@@ -164,7 +165,7 @@ llama_context_params build_context_params(const geniex_ModelConfig& config, int3
     return cpar;
 }
 
-void warmup_context(const llama_model* model, llama_context* ctx) {
+void warmup_context(const llama_model* model, llama_context* ctx, uint32_t n_tokens_min) {
     if (llama_model_has_encoder(model) || !llama_model_has_decoder(model)) return;
 
     const llama_vocab*       vocab = llama_model_get_vocab(model);
@@ -172,9 +173,10 @@ void warmup_context(const llama_model* model, llama_context* ctx) {
     if (llama_vocab_bos(vocab) != LLAMA_TOKEN_NULL) tokens.push_back(llama_vocab_bos(vocab));
     if (llama_vocab_eos(vocab) != LLAMA_TOKEN_NULL) tokens.push_back(llama_vocab_eos(vocab));
     if (tokens.empty()) tokens.push_back(0);
+    if (tokens.size() < n_tokens_min) tokens.resize(n_tokens_min, tokens.back());
 
     // llama_decode asserts n_tokens <= n_batch, so clamp like common_init_from_params does.
-    const auto n_tokens = std::min<size_t>(tokens.size(), llama_n_batch(ctx));
+    const auto n_tokens = std::min<size_t>({tokens.size(), llama_n_batch(ctx), llama_n_ctx(ctx)});
     if (llama_decode(ctx, llama_batch_get_one(tokens.data(), static_cast<int32_t>(n_tokens))) != 0) {
         GENIEX_LOG_WARN("model warmup decode failed");
     }
@@ -433,13 +435,20 @@ std::optional<std::vector<ggml_backend_dev_t>> resolve_devices(const char* devic
 // on NSP1, for layer-splitting models too large for one session.
 constexpr const char* kIq9HexagonDevices = "HTP0[0-1:0],HTP1[0:1],HTP2[0:2],HTP3[0:3],HTP4[1:1],HTP5[1:2],HTP6[1:3]";
 
+bool iq9_host() {
+    static const bool iq9 = [] {
+        char* chipset = nullptr;
+        geniex_model_detect_chipset(/*offline=*/1, &chipset);
+        const bool match = chipset && std::string_view(chipset) == "qualcomm-qcs9075";
+        if (chipset) geniex_free(chipset);
+        return match;
+    }();
+    return iq9;
+}
+
 const char* linux_hexagon_devices() {
     if (!std::filesystem::exists("/dev/fastrpc-cdsp1")) return "2";
-    char* chipset = nullptr;
-    geniex_model_detect_chipset(/*offline=*/1, &chipset);
-    const bool iq9 = chipset && std::string_view(chipset) == "qualcomm-qcs9075";
-    if (chipset) geniex_free(chipset);
-    return iq9 ? kIq9HexagonDevices : "HTP0[0-1:0],HTP1[0-1:1]";
+    return iq9_host() ? kIq9HexagonDevices : "HTP0[0-1:0],HTP1[0-1:1]";
 }
 
 bool iq9_hexagon_layout() {
@@ -483,13 +492,9 @@ Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, 
     GENIEX_LOG_INFO("IQ9 NPU: {} MiB model, layer-splitting across {}", size >> 20, devices);
     selection = std::move(*split);
 
-    // These layer-split batch sizes improved prefill over the former Linux NPU default of 128
-    // (Qwen3-30B-A3B 4K prompt: 102 -> ~193 tok/s at 768; 4B/8B/9B: +10-15% at 512, larger is no faster).
-    // apply_iq9_npu_ubatch only raises smaller batches, so the 1024 default takes precedence.
     // On the seven-way split the last session also holds the output layer, whose ubatch x vocab logits buffer
     // (~450 MiB at 768 for Qwen3) no longer maps next to a full share of layers under GGML_HEXAGON_MBUF 64,64:
     // give it 0.3 of a share. See qcom-ai-hub/geniex#1863.
-    layout.n_ubatch = all ? 768 : 512;
     if (all) {
         const size_t n_split = selection.size() - 1;  // drop the null terminator
         layout.tensor_split.assign(llama_max_devices(), 0.0f);
@@ -507,33 +512,18 @@ Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, 
     return layout;
 }
 
-void apply_iq9_npu_ubatch(const Iq9NpuLayout& layout, const geniex_ModelConfig& config, const llama_model* model,
-    llama_context_params& cpar) {
-    if (layout.n_ubatch == 0 || config.n_ubatch > 0 || !model) return;
-    // The last session maps its compute buffer, logits rows included, as one block; past ~640 MiB that fails
-    // (Qwen3.5-9B's 248k vocab at 1024 needs ~970 MiB). Halve the ubatch until the logits rows fit.
-    constexpr uint64_t kMaxLogitsBytes = 640ull << 20;
-    const uint64_t     n_vocab         = static_cast<uint64_t>(llama_vocab_n_tokens(llama_model_get_vocab(model)));
-    uint32_t           ubatch          = std::min(layout.n_ubatch, cpar.n_batch);
-    auto               logits_bytes    = [&](uint32_t ub) {
-        const uint32_t rows = cpar.n_outputs_max > 0 ? std::min(ub, cpar.n_outputs_max) : ub;
-        return rows * n_vocab * sizeof(float);
-    };
-    while (ubatch > 128 && logits_bytes(ubatch) > kMaxLogitsBytes) ubatch /= 2;
-    if (ubatch <= cpar.n_ubatch) return;
-    GENIEX_LOG_INFO("IQ9 NPU: n_ubatch {} -> {} for the layer split", cpar.n_ubatch, ubatch);
-    cpar.n_ubatch = ubatch;
-}
-
 llama_context* warmup_with_ubatch_fallback(llama_model* model, llama_context* ctx, llama_context_params& cpar,
     const geniex_ModelConfig& config, Device device, const Threadpools& pools) {
-    constexpr uint32_t kMinUbatch = 128;  // Minimum allocation fallback
+    constexpr uint32_t kMinUbatch = 128;
+    const bool         ladder     = device == Device::NPU && config.n_ubatch <= 0;
     for (;;) {
         try {
-            warmup_context(model, ctx);
+            // A two-token warmup can pass while a full ubatch still fails to map (Gemma4-E4B on IQ9 at 512), so the
+            // retry only helps if the warmup decodes as many tokens as a prefill chunk.
+            warmup_context(model, ctx, ladder ? cpar.n_ubatch : 0);
             return ctx;
         } catch (const std::exception& e) {
-            if (device != Device::NPU || config.n_ubatch > 0 || cpar.n_ubatch <= kMinUbatch) throw;
+            if (!ladder || cpar.n_ubatch <= kMinUbatch) throw;
             const uint32_t failed = cpar.n_ubatch;
             cpar.n_ubatch         = std::max(kMinUbatch, cpar.n_ubatch / 2);
             GENIEX_LOG_WARN("NPU: warmup at n_ubatch {} failed ({}); retrying at {}", failed, e.what(), cpar.n_ubatch);
