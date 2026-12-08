@@ -259,8 +259,8 @@ GENIEX_API const char* geniex_get_qairt_runtime_path(void);
 
 /**
  * llama.cpp Hexagon engine selection. A field set to -1 inherits the process
- * environment, then the SDK default (FP16 HMX for matmul and attention,
- * FWHT off). Other accepted values mirror
+ * environment, then the SDK default (W8A8 HMX for matmul, upstream's default
+ * for flash attention, FWHT off). Other accepted values mirror
  * GGML_HEXAGON_MM_SELECT, GGML_HEXAGON_MM_FWHT and GGML_HEXAGON_FA_SELECT.
  *
  * Set this before geniex_init() (or, for an explicitly registered Android
