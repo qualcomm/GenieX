@@ -312,7 +312,9 @@ std::vector<float> liquid_probabilities(const DecisionPrepared& prepared, const 
         if (std::isnan(logits[i]) || logits[i] == INFINITY) throw std::invalid_argument("invalid Liquid score");
     }
     const double peak = *std::max_element(logits.begin(), logits.end());
-    double       sum  = 0;
+    // sum is checked > 0 below, before the division
+    // nosemgrep
+    double sum = 0;
     for (auto& value : logits) {
         value = std::exp((value - peak) / prepared.temperature);
         sum += value;
