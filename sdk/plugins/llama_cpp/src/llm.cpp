@@ -67,7 +67,7 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
     // Same lifetime as selection: mpar.tensor_split points into it.
     const Iq9NpuLayout iq9 = select_iq9_npu_devices(*selection, input->model_path);
     if (!iq9.tensor_split.empty()) mpar.tensor_split = iq9.tensor_split.data();
-    if (iq9.no_host) mpar.no_host = true;
+    if (iq9.no_host || (device == Device::NPU && sm8650_no_host(input->model_path))) mpar.no_host = true;
     apply_device_selection(mpar, *selection, device);
 
     // FIX: HTP backend patch
