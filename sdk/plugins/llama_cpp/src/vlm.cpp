@@ -71,7 +71,7 @@ int32_t LlamaVlm::create(const geniex_VlmCreateInput* input) {
     // Same lifetime as selection: mpar.tensor_split points into it.
     const Iq9NpuLayout iq9 = select_iq9_npu_devices(*selection, input->model_path);
     if (!iq9.tensor_split.empty()) mpar.tensor_split = iq9.tensor_split.data();
-    if (iq9.no_host) mpar.no_host = true;
+    if (iq9.no_host || (device == Device::NPU && sm8650_no_host(input->model_path))) mpar.no_host = true;
 
     // Pick the mmproj device from the caller's explicit selection, before apply_device_selection fills in defaults.
     const bool explicit_selection = !selection->empty();

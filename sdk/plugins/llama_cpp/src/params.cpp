@@ -446,6 +446,17 @@ bool iq9_host() {
     return iq9;
 }
 
+bool sm8650_host() {
+    static const bool sm8650 = [] {
+        char* chipset = nullptr;
+        geniex_model_detect_chipset(/*offline=*/1, &chipset);
+        const bool match = chipset && std::string_view(chipset) == "SM8650";
+        if (chipset) geniex_free(chipset);
+        return match;
+    }();
+    return sm8650;
+}
+
 const char* linux_hexagon_devices() {
     if (!std::filesystem::exists("/dev/fastrpc-cdsp1")) return "2";
     return iq9_host() ? kIq9HexagonDevices : "HTP0[0-1:0],HTP1[0-1:1]";
@@ -470,6 +481,10 @@ uint64_t gguf_tensor_bytes(const char* path, const char* name) {
 }
 
 }  // namespace
+
+bool sm8650_no_host(const char* model_path) {
+    return sm8650_host() && model_path && gguf_tensor_bytes(model_path, "per_layer_token_embd.weight") > 0;
+}
 
 Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, const char* model_path) {
     Iq9NpuLayout layout;

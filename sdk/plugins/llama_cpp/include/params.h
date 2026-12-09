@@ -27,6 +27,9 @@ std::optional<std::vector<ggml_backend_dev_t>> resolve_devices(const char* devic
 // True on IQ9 (QCS9075).
 bool iq9_host();
 
+// True on SM8650 (Snapdragon 8 Gen 3).
+bool sm8650_host();
+
 // Default GGML_HEXAGON_DEVICES on Linux (non-Android) hosts. Dual-NPU targets get two devices that each row-split
 // across both NPUs; IQ9 (QCS9075) additionally exposes single sessions for select_iq9_npu_devices.
 const char* linux_hexagon_devices();
@@ -47,6 +50,10 @@ struct Iq9NpuLayout {
 // layer split over the single sessions sized to the model file, and return the tensor split / host-buffer setting that
 // go with it. Leaves explicit device lists alone.
 Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, const char* model_path);
+
+// SM8650: one HTP session cannot map a model with per-layer embeddings (Gemma4-E2B/E4B, 1.5-2.2 GiB) in its host
+// buffer, so those tensors stay on the CPU (mpar.no_host).
+bool sm8650_no_host(const char* model_path);
 
 class Threadpools;
 
