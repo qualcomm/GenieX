@@ -16,7 +16,7 @@ use serde::Deserialize;
 use url::Url;
 
 use crate::error::{Error, Result};
-use crate::manifest::gguf;
+use crate::manifest::gguf::{self, Header};
 use crate::manifest::infer::ManifestHint;
 use crate::transport::{default_client, HttpTransport};
 
@@ -128,9 +128,11 @@ impl RepoFiles for ModelScopeSource {
         self.fetch_small(&self.file_url(name)?).await
     }
 
-    async fn header_quant(&self, name: &str, size: u64) -> Option<String> {
-        let url = self.file_url(name).ok()?;
-        gguf::probe_quant(self.transport.as_ref(), &url, self.token.as_deref(), size).await
+    async fn header(&self, name: &str, size: u64) -> Header {
+        let Ok(url) = self.file_url(name) else {
+            return Header::Unknown;
+        };
+        gguf::probe(self.transport.as_ref(), &url, self.token.as_deref(), size).await
     }
 }
 
