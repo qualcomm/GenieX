@@ -9,7 +9,7 @@ use fs2::FileExt;
 
 use crate::config::StoreConfig;
 use crate::error::{Error, Result};
-use crate::manifest::infer::quant_sort_key;
+use crate::manifest::infer::{quant_sort_key, shard_stem};
 use crate::manifest::{find_quant, ModelManifest, ModelType};
 use crate::model_ref::{validate_name, ModelRef};
 
@@ -168,13 +168,14 @@ impl Store {
                 return Ok(());
             }
 
-            if !file_info.name.is_empty() {
-                let file_path = dir.join(&file_info.name);
-                match fs::remove_file(&file_path) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(e.into()),
-                }
+            // The other shards of a sharded quant sit in `extra_files`; drop them with the entrypoint.
+            let stem = shard_stem(&file_info.name);
+            let (shards, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut manifest.extra_files)
+                .into_iter()
+                .partition(|f| stem.is_some() && shard_stem(&f.name) == stem);
+            manifest.extra_files = kept;
+            for name in std::iter::once(&file_info.name).chain(shards.iter().map(|f| &f.name)) {
+                remove_model_file(&dir, name)?;
             }
             manifest.model_file.remove(&quant);
             let data = serde_json::to_string(&manifest)?;
@@ -235,6 +236,25 @@ impl Store {
         validate_name(name)?;
         Ok(self.cfg.model_dir(name))
     }
+}
+
+/// Delete `name` under `dir`, then any parent folders it leaves empty.
+fn remove_model_file(dir: &Path, name: &str) -> Result<()> {
+    if name.is_empty() {
+        return Ok(());
+    }
+    let path = dir.join(name);
+    match fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    for parent in path.ancestors().skip(1).take_while(|p| *p != dir) {
+        if fs::remove_dir(parent).is_err() {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// `quant: None` picks the best quant already on disk; auto-load passes bare names.
@@ -497,6 +517,54 @@ mod tests {
             .into_keys()
             .collect();
         assert_eq!(quants, ["Q8_0"]);
+    }
+
+    #[test]
+    fn remove_sharded_quant_drops_every_shard_and_only_those() {
+        let (store, _tmp) = temp_store();
+        let ud = |i: u32| format!("UD-Q4_K_M/m-UD-Q4_K_M-0000{i}-of-00003.gguf");
+        let q8 = |i: u32| format!("Q8_0/m-Q8_0-0000{i}-of-00002.gguf");
+        let mut m = manifest(
+            "Org/Sharded",
+            [
+                ("UD-Q4_K_M", file_info(&ud(1), 10)),
+                ("Q8_0", file_info(&q8(1), 20)),
+            ],
+        );
+        m.extra_files = vec![
+            file_info(&ud(2), 100),
+            file_info(&ud(3), 100),
+            file_info(&q8(2), 200),
+            file_info("imatrix.bin", 5),
+        ];
+        m.mmproj_file = file_info("mmproj.gguf", 50);
+        store.write_manifest(&m).unwrap();
+        let dir = store.cfg.model_dir("Org/Sharded");
+        let on_disk = [ud(1), ud(2), ud(3), q8(1), q8(2)];
+        for f in on_disk
+            .iter()
+            .map(String::as_str)
+            .chain(["imatrix.bin", "mmproj.gguf"])
+        {
+            fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
+            fs::write(dir.join(f), b"x").unwrap();
+        }
+
+        store.remove("Org/Sharded:Q4_K_M").unwrap();
+
+        assert!(
+            !dir.join("UD-Q4_K_M").exists(),
+            "shards and their folder are gone"
+        );
+        for f in [q8(1), q8(2), "imatrix.bin".into(), "mmproj.gguf".into()] {
+            assert!(dir.join(&f).exists(), "{f}");
+        }
+        let left = store.get_manifest("Org/Sharded").unwrap();
+        assert_eq!(left.model_file.keys().collect::<Vec<_>>(), ["Q8_0"]);
+        let mut extras: Vec<_> = left.extra_files.iter().map(|f| f.name.clone()).collect();
+        extras.sort();
+        assert_eq!(extras, [q8(2), "imatrix.bin".to_string()]);
+        assert_eq!(left.total_size(), 20 + 200 + 5 + 50);
     }
 
     #[test]
