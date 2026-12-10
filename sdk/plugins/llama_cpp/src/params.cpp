@@ -432,8 +432,11 @@ std::optional<std::vector<ggml_backend_dev_t>> resolve_devices(const char* devic
 }
 
 // IQ9: HTP0 row-splits across both NSPs (small models, mmproj), HTP1-HTP3 are single sessions on NSP0 and HTP4-HTP6
-// on NSP1, for layer-splitting models too large for one session.
-constexpr const char* kIq9HexagonDevices = "HTP0[0-1:0],HTP1[0:1],HTP2[0:2],HTP3[0:3],HTP4[1:1],HTP5[1:2],HTP6[1:3]";
+// on NSP1 (the >= 6 GiB splits), HTP7-HTP9 row-split across both NSPs like HTP0 (the 2-6 GiB split). An NSP opens
+// at most four sessions, and only the devices a load uses open one.
+constexpr const char* kIq9HexagonDevices =
+    "HTP0[0-1:0],HTP1[0:1],HTP2[0:2],HTP3[0:3],HTP4[1:1],HTP5[1:2],HTP6[1:3],HTP7[0-1:4],HTP8[0-1:5],HTP9[0-1:6]";
+constexpr const char* kIq9DualNspSplit = "HTP7,HTP8,HTP9";
 
 bool iq9_host() {
     static const bool iq9 = [] {
@@ -497,11 +500,15 @@ Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, 
     std::error_code ec;
     const uintmax_t size = std::filesystem::file_size(model_path, ec);
     if (ec || size < (2ull << 30)) return layout;
-    // Keep the per-NSP grouping: alternating cdsp/cdsp1 between consecutive layers aborts with dsp-rsp
-    // INTERNAL-ERROR. Up to ~8 GiB (4B-13B Q4) two sessions per NSP fit and leave HTP0 to the mmproj; larger
-    // models (e.g. Qwen3-30B-A3B) need all seven.
+    // Up to 6 GiB (4B-9B Q4) a three-way split over HTP7-HTP9 runs every layer on both NSPs at once and leaves HTP0
+    // to the mmproj. Past that its sessions run out of IOVA (Qwen3.5-9B Q6_K: fastrpc_mmap fails, the device can
+    // reboot), so 6-8 GiB take two single-NSP sessions per NSP and larger models (e.g. Qwen3-30B-A3B) all seven.
+    // Those keep the per-NSP grouping: alternating cdsp/cdsp1 between consecutive layers aborts with dsp-rsp
+    // INTERNAL-ERROR.
     const bool  all     = size >= (8ull << 30);
-    const char* devices = all ? "HTP0,HTP1,HTP2,HTP3,HTP4,HTP5,HTP6" : "HTP1,HTP2,HTP4,HTP5";
+    const char* devices = all                    ? "HTP0,HTP1,HTP2,HTP3,HTP4,HTP5,HTP6"
+                          : size >= (6ull << 30) ? "HTP1,HTP2,HTP4,HTP5"
+                                                 : kIq9DualNspSplit;
     auto        split   = resolve_devices(devices);
     if (!split || split->empty()) return layout;
     GENIEX_LOG_INFO("IQ9 NPU: {} MiB model, layer-splitting across {}", size >> 20, devices);
@@ -602,6 +609,10 @@ ggml_backend_dev_t resolve_vision_device(const std::vector<ggml_backend_dev_t>& 
     for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
         ggml_backend_dev_t dev = ggml_backend_dev_get(i);
         if (!is_htp(dev)) continue;
+        // Next to the seven-way split, an HTP7-HTP9 session would be a fifth on each NSP (error 0x73).
+        if (iq9_hexagon_layout() &&
+            std::string_view(kIq9DualNspSplit).find(ggml_backend_dev_name(dev)) != std::string_view::npos)
+            continue;
         bool used_by_lm =
             std::any_of(lm_devices.begin(), lm_devices.end(), [&](ggml_backend_dev_t d) { return d == dev; });
         if (!used_by_lm) {
