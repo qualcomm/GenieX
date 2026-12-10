@@ -10,7 +10,7 @@ use fs2::FileExt;
 use crate::config::StoreConfig;
 use crate::error::{Error, Result};
 use crate::manifest::infer::quant_sort_key;
-use crate::manifest::{ModelManifest, ModelType};
+use crate::manifest::{find_quant, ModelManifest, ModelType};
 use crate::model_ref::{validate_name, ModelRef};
 
 #[derive(Debug, Clone)]
@@ -158,11 +158,10 @@ impl Store {
                 return Err(Error::ModelNotFound(name.to_string()));
             }
             let mut manifest = read_manifest(&manifest_path)?;
-            let file_info = manifest
-                .model_file
-                .get(&quant)
+            let quant = find_quant(&manifest.model_file, &quant)
                 .ok_or_else(|| Error::QuantNotFound(quant.clone(), name.to_string()))?
                 .clone();
+            let file_info = manifest.model_file[&quant].clone();
 
             if manifest.model_file.len() == 1 {
                 fs::remove_dir_all(&dir)?;
@@ -248,10 +247,10 @@ pub(crate) fn resolve_model_paths(
         Some(q) => q.to_string(),
         None => pick_downloaded_by_priority(manifest)?,
     };
-    let fi = manifest
-        .model_file
-        .get(&quant)
-        .ok_or_else(|| Error::QuantNotFound(quant.clone(), manifest.name.clone()))?;
+    let quant = find_quant(&manifest.model_file, &quant)
+        .ok_or_else(|| Error::QuantNotFound(quant.clone(), manifest.name.clone()))?
+        .clone();
+    let fi = &manifest.model_file[&quant];
     if !fi.downloaded {
         return Err(Error::QuantNotDownloaded(quant, manifest.name.clone()));
     }
@@ -353,6 +352,36 @@ mod tests {
         reported.sort_by_key(|q| quant_sort_key(q));
         assert_eq!(reported, ["Q4_K_M", "IQ4_XS"]);
         assert_eq!(pick_downloaded_by_priority(&m).unwrap(), reported[0]);
+    }
+
+    #[test]
+    fn bare_tag_finds_a_ud_quant_but_exact_keys_win() {
+        let (store, _tmp) = temp_store();
+        let mut m = manifest(
+            "Org/Dyn",
+            [
+                ("UD-Q4_K_XL", file_info("m-UD-Q4_K_XL.gguf", 1)),
+                ("UD-Q4_K_M", file_info("m-UD-Q4_K_M.gguf", 1)),
+                ("Q4_K_M", file_info("m-Q4_K_M.gguf", 1)),
+            ],
+        );
+        store.write_manifest(&m).unwrap();
+        for (input, want) in [
+            ("Org/Dyn:Q4_K_XL", "UD-Q4_K_XL"),
+            ("Org/Dyn:UD-Q4_K_XL", "UD-Q4_K_XL"),
+            ("Org/Dyn:Q4_K_M", "Q4_K_M"),
+            ("Org/Dyn:ud-q4_k_m", "UD-Q4_K_M"),
+        ] {
+            assert_eq!(store.get_paths(input).unwrap().0, want, "{input}");
+        }
+        assert!(store.get_paths("Org/Dyn:Q8_0").is_err());
+
+        m.model_file.remove("Q4_K_M");
+        store.write_manifest(&m).unwrap();
+        store.remove("Org/Dyn:Q4_K_XL").unwrap();
+        let left = store.get_manifest("Org/Dyn").unwrap();
+        assert!(!left.model_file.contains_key("UD-Q4_K_XL"));
+        assert!(left.model_file.contains_key("UD-Q4_K_M"));
     }
 
     #[test]

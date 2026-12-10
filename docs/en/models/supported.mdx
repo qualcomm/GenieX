@@ -320,6 +320,7 @@ Choose a precision version to download
 | `Q8_0` | GPU / CPU | Better quality at ~2× the disk and memory cost. |
 | `F16` | GPU / CPU | Reference precision. Mainly for evaluation — large and slow. |
 | `Q4_K_M`, `Q5_K_M`, etc. | GPU / CPU | Mixed-precision K-quants. Not optimized for Hexagon NPU. |
+| `UD-Q4_K_XL`, `UD-IQ4_XS`, etc. | GPU / CPU | Unsloth Dynamic quants. Keep the `UD-` prefix, e.g. `unsloth/<repo>-GGUF:UD-IQ4_XS`; a bare `IQ4_XS` also matches when the repo has no plain one. |
 
 <Tip>Stick with `Q4_0` if you want the model to land on the Hexagon NPU. Other precisions will work but typically run on GPU or CPU.</Tip>
 
