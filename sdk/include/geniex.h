@@ -611,6 +611,13 @@ typedef struct {
     // it explicitly -- GENIEX_POWER_MODE_BURST when the user hasn't asked
     // for a specific mode.
     geniex_PowerMode power_mode;
+
+    // GGUF loading (llama_cpp only; ignored by qairt). NULL / "" keeps the
+    // plugin's per-platform default. Values match llama.cpp's --load-mode,
+    // --lazy-mode and --no-repack.
+    const char* load_mode;  // "none", "mmap", "mlock", "mmap+mlock", "dio", "auto"
+    const char* lazy_mode;  // "off", "auto", "on" (on/auto need an mmap load mode)
+    bool        no_repack;  // disable CPU weight repacking (llama.cpp extra buffer types)
 } geniex_ModelConfig;
 
 /* ====================  LLM Handle  ======================================== */

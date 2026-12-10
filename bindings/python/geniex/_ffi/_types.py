@@ -163,6 +163,9 @@ class geniex_ModelConfig(Structure):
         ('spec_n_min', c_int32),
         ('spec_p_min', c_float),
         ('power_mode', c_uint32),
+        ('load_mode', c_char_p),
+        ('lazy_mode', c_char_p),
+        ('no_repack', c_bool),
     ]
 
 

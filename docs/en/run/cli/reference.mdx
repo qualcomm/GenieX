@@ -266,8 +266,21 @@ Control model loading, context, and generation limits.
 | `-s`, `--system-prompt` | string | — | System prompt to set model behavior. |
 | `--sliding-window` | — | `false` | (`qairt` only) Evict the oldest context above a small anchored prefix instead of erroring when the context length is exceeded, letting the conversation continue. |
 | `--power-mode` | string | `burst` | HTP power/clock-management mode, shared by `qairt` and `llama_cpp`: `low_power_saver`, `power_saver`, `high_power_saver`, `low_balanced`, `balanced`, `high_performance`, `sustained_high_performance`, `burst`. |
+| `--load-mode` | string | `mmap` on Linux CPU, `none` elsewhere | (`llama_cpp` only) GGUF load mode: `none`, `mmap`, `mlock`, `mmap+mlock`, `dio`, `auto`. |
+| `--lazy-mode` | string | `auto` | (`llama_cpp` only) Read per-layer embedding rows from disk on demand: `off`, `auto` (tensors over 4 GiB), `on`. Needs an mmap load mode. |
+| `--no-repack` | — | `false` | (`llama_cpp` only) Disable CPU weight repacking so repackable weights stay in the mapped file. |
 
-### Hexagon INT HMX and FWHT
+### Memory-mapped GGUF loading
+
+By default the `llama_cpp` backend memory-maps the GGUF only on Linux CPU and reads it into memory everywhere else. To cut resident memory for a large model, map the file and let llama.cpp page weights in from disk:
+
+```bash
+geniex infer MODEL --compute cpu --load-mode mmap --lazy-mode on --no-repack
+```
+
+- `--lazy-mode on` streams per-layer embedding tables (for example Gemma 4) from disk instead of keeping them resident.
+- `--no-repack` keeps CPU weights in the mapped file. Repacked weights are copied into memory, so mmap saves little without it, but CPU prefill and decode may be slower.
+- `geniex serve` takes the same flags and applies them to every model it loads. `geniex-bench` takes them too.
 
 On supported Snapdragon NPU targets, the `llama_cpp` backend can run eligible matrix multiplications with W8A8 INT HMX. Use `--hex-mm-select 3`; set `--hex-mm-fwht 0` for INT HMX alone or `--hex-mm-fwht 1` to add the online block-32 FWHT rotation.
 
@@ -317,6 +330,7 @@ See the [Benchmarking tutorial](/en/tutorials/benchmarking) for download instruc
 | `--temperature` | plugin default | Sampling temperature. `0` = greedy. |
 | `--seed` | `42` | Random seed for prefill token generation. |
 | `--power-mode` | `burst` | HTP power/clock-management mode, shared by `qairt` and `llama_cpp`. |
+| `--load-mode`, `--lazy-mode`, `--no-repack` | plugin default | GGUF loading, as in [Memory-mapped GGUF loading](#memory-mapped-gguf-loading) (`llama_cpp` only). |
 | `--hex-mm-select` | inherit | Hexagon matmul engine: `0` off, `1` HVX, `2` FP16 HMX, `3` W8A8 INT HMX (`llama_cpp` only). |
 | `--hex-mm-fwht` | inherit | W8A8 INT HMX block-32 FWHT rotation: `0` off, `1` on (`llama_cpp` only). |
 | `--hex-fa-select` | inherit | Hexagon flash-attention engine: `0` off, `1` HVX, `2` FP16 HMX, `3` W8A8 HMX (`llama_cpp` only). |

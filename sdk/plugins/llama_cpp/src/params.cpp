@@ -13,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "common.h"
@@ -55,7 +56,42 @@ int resolve_n_threads(int requested, int cap = 0) {
     return cap > 0 ? std::min(n, cap) : n;
 }
 
-llama_model_params build_model_params(const geniex_ModelConfig& config, Device device) {
+namespace {
+
+template <typename E>
+using ModeNames = std::pair<std::string_view, E>;
+
+constexpr ModeNames<llama_load_mode> kLoadModes[] = {
+    {"none", LLAMA_LOAD_MODE_NONE},
+    {"mmap", LLAMA_LOAD_MODE_MMAP},
+    {"mlock", LLAMA_LOAD_MODE_MLOCK},
+    {"mmap+mlock", LLAMA_LOAD_MODE_MMAP_MLOCK},
+    {"dio", LLAMA_LOAD_MODE_DIRECT_IO},
+    {"auto", LLAMA_LOAD_MODE_AUTO},
+};
+
+constexpr ModeNames<llama_lazy_mode> kLazyModes[] = {
+    {"off", LLAMA_LAZY_MODE_OFF},
+    {"auto", LLAMA_LAZY_MODE_AUTO},
+    {"on", LLAMA_LAZY_MODE_ON},
+};
+
+// Leaves *mode untouched when name is NULL or empty; false when name is not in modes.
+template <typename E, size_t N>
+bool parse_mode(const ModeNames<E> (&modes)[N], const char* name, E* mode) {
+    if (!name || name[0] == '\0') return true;
+    for (const auto& [key, value] : modes) {
+        if (key == name) {
+            *mode = value;
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+std::optional<llama_model_params> build_model_params(const geniex_ModelConfig& config, Device device) {
     static const bool mmap_matrix[3][3] = {
         {true, false, false},   // Linux
         {false, false, false},  // Windows
@@ -67,9 +103,20 @@ llama_model_params build_model_params(const geniex_ModelConfig& config, Device d
     llama_model_params mpar = llama_model_default_params();
     mpar.load_mode          = use_mmap ? LLAMA_LOAD_MODE_MMAP : LLAMA_LOAD_MODE_NONE;
     mpar.n_gpu_layers       = config.n_gpu_layers;
-    GENIEX_LOG_INFO("[Optimise] model params: n_gpu_layers={}, load_mode={}",
+    mpar.use_extra_bufts    = !config.no_repack;
+    if (!parse_mode(kLoadModes, config.load_mode, &mpar.load_mode)) {
+        GENIEX_LOG_ERROR("unrecognized load_mode: '{}' (none, mmap, mlock, mmap+mlock, dio, auto)", config.load_mode);
+        return std::nullopt;
+    }
+    if (!parse_mode(kLazyModes, config.lazy_mode, &mpar.lazy_mode)) {
+        GENIEX_LOG_ERROR("unrecognized lazy_mode: '{}' (off, auto, on)", config.lazy_mode);
+        return std::nullopt;
+    }
+    GENIEX_LOG_INFO("[Optimise] model params: n_gpu_layers={}, load_mode={}, lazy_mode={}, use_extra_bufts={}",
         mpar.n_gpu_layers,
-        llama_load_mode_name(mpar.load_mode));
+        llama_load_mode_name(mpar.load_mode),
+        static_cast<int>(mpar.lazy_mode),
+        mpar.use_extra_bufts);
     return mpar;
 }
 
