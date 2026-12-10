@@ -57,9 +57,9 @@ int resolve_n_threads(int requested, int cap = 0) {
 
 llama_model_params build_model_params(const geniex_ModelConfig& config, Device device) {
     static const bool mmap_matrix[3][3] = {
-        {true, false, false},   // Linux
-        {false, false, false},  // Windows
-        {false, false, false}   // Android
+        {true, false, false},  // Linux
+        {true, false, false},  // Windows
+        {false, false, false}  // Android
     };
 
     bool use_mmap = mmap_matrix[static_cast<int>(kHostPlatform)][static_cast<int>(device)];
