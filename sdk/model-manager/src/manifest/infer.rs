@@ -3,7 +3,7 @@
 
 //! Infer a `ModelManifest` for sources that ship no `geniex.json`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 
@@ -19,6 +19,8 @@ pub struct ManifestHint {
     pub config_json_bytes: Option<Vec<u8>>,
     /// Quant from a GGUF's `general.file_type`, keyed by filename.
     pub header_quants: HashMap<String, String>,
+    /// Untagged GGUFs whose header says they are no model (LoRA adapters, imatrix).
+    pub non_weights: HashSet<String>,
 }
 
 pub(crate) const UD_PREFIX: &str = "UD-";
@@ -50,7 +52,7 @@ pub fn infer_manifest_from_names(
 
     for n in file_names {
         let lname = n.to_lowercase();
-        if is_weight_gguf(&lname) {
+        if is_weight_gguf(&lname) && !hint.non_weights.contains(n) {
             let quant = extract_quant(n)
                 .or_else(|| hint.header_quants.get(n).cloned())
                 .unwrap_or_else(|| "DEFAULT".to_string());
@@ -756,6 +758,29 @@ mod tests {
         )
         .unwrap();
         assert_eq!(quants(&m), ["Q4_0"]);
+    }
+
+    #[test]
+    fn non_weight_headers_keep_untagged_adapters_out_of_the_quants() {
+        let files = [
+            ("Model-Q4_0.gguf", 10),
+            ("lora/Model-LoRA.gguf", 1),
+            ("Model-imatrix.gguf", 2),
+        ];
+        let hint = ManifestHint {
+            non_weights: ["lora/Model-LoRA.gguf", "Model-imatrix.gguf"]
+                .map(String::from)
+                .into(),
+            ..Default::default()
+        };
+        let m = infer_with("Org/R", &files, hint.clone()).unwrap();
+        assert_eq!(quants(&m), ["Q4_0"]);
+        assert!(m.extra_files.is_empty(), "{:?}", m.extra_files);
+        assert_eq!(m.total_size(), 10);
+        assert_eq!(quants(&infer(&files)), ["DEFAULT", "Q4_0"]);
+
+        let err = infer_with("Org/R", &files[1..], hint).unwrap_err();
+        assert!(err.to_string().contains("no model files"), "{err}");
     }
 
     #[test]
