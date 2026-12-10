@@ -96,8 +96,9 @@ Device classify_device(const char* device_id, int n_gpu_layers);
 // n_threads / n_threads_batch to common_cpu_get_num_math() — matching upstream
 // llama-bench/llama-cli — except that Windows NPU caps decode n_threads at 4.
 // Callers may still override via ModelConfig's n_threads/n_threads_batch.
-// build_model_params only reads n_gpu_layers. Device selection and tensor-buffer
-// overrides stay at the call site.
+// build_model_params reads n_gpu_layers and the GGUF loading options, returning
+// nullopt for an unrecognized load_mode / lazy_mode. Device selection and
+// tensor-buffer overrides stay at the call site.
 //
 // spec is the parsed speculative config (nullptr when disabled, and always
 // nullptr for the draft context itself): a target context that drafts needs
@@ -111,7 +112,7 @@ Device classify_device(const char* device_id, int n_gpu_layers);
 // generation and decision paths that only read the last row.
 enum class OutputReservation { Batch, LastPerSequence };
 
-llama_model_params   build_model_params(const geniex_ModelConfig& config, Device device);
+std::optional<llama_model_params> build_model_params(const geniex_ModelConfig& config, Device device);
 llama_context_params build_context_params(const geniex_ModelConfig& config, int32_t n_ctx_default, Device device,
     const common_params_speculative* spec = nullptr, OutputReservation output_reservation = OutputReservation::Batch);
 

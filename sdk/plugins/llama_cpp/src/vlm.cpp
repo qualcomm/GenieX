@@ -63,7 +63,9 @@ int32_t LlamaVlm::create(const geniex_VlmCreateInput* input) {
         htp::reacquire_before_load();
     }
 
-    llama_model_params mpar      = build_model_params(config, device);
+    auto built = build_model_params(config, device);
+    if (!built) return GENIEX_ERROR_COMMON_INVALID_INPUT;
+    llama_model_params mpar      = *built;
     auto               selection = resolve_devices(input->device_id);
     if (!selection) {
         return GENIEX_ERROR_COMMON_INVALID_INPUT;

@@ -212,8 +212,21 @@ geniex --log debug list
 | `-s`, `--system-prompt` | string | — | 设置模型行为的系统提示。 |
 | `--sliding-window` | — | `false` | （仅 `qairt`）当上下文长度超限时，驱逐锚定前缀之外最旧的上下文，而不是报错，从而让对话继续。 |
 | `--power-mode` | string | `burst` | HTP 电源/时钟管理模式，`qairt` 与 `llama_cpp` 共用：`low_power_saver`、`power_saver`、`high_power_saver`、`low_balanced`、`balanced`、`high_performance`、`sustained_high_performance`、`burst`。 |
+| `--load-mode` | string | Linux CPU 为 `mmap`，其他为 `none` | （仅 `llama_cpp`）GGUF 加载方式：`none`、`mmap`、`mlock`、`mmap+mlock`、`dio`、`auto`。 |
+| `--lazy-mode` | string | `auto` | （仅 `llama_cpp`）按需从磁盘读取 per-layer embedding 的行：`off`、`auto`（仅超过 4 GiB 的张量）、`on`。需要 mmap 加载方式。 |
+| `--no-repack` | — | `false` | （仅 `llama_cpp`）关闭 CPU 权重 repack，使可 repack 的权重保留在映射文件中。 |
 
-### Hexagon INT HMX 与 FWHT
+### 内存映射加载 GGUF
+
+`llama_cpp` 后端默认只在 Linux CPU 上内存映射 GGUF，其他平台会把文件读入内存。大模型想降低常驻内存时，可以映射文件，让 llama.cpp 从磁盘按需换入权重：
+
+```bash
+geniex infer MODEL --compute cpu --load-mode mmap --lazy-mode on --no-repack
+```
+
+- `--lazy-mode on` 从磁盘流式读取 per-layer embedding 表（例如 Gemma 4），不再常驻内存。
+- `--no-repack` 让 CPU 权重留在映射文件中。repack 后的权重会被复制到内存，不加此参数时 mmap 省不了多少内存，但 CPU 的 prefill 和 decode 可能变慢。
+- `geniex serve` 接受同样的参数，并应用到它加载的每个模型；`geniex-bench` 也支持这些参数。
 
 在支持的骁龙 NPU 目标上，`llama_cpp` 后端可使用 W8A8 INT HMX 执行符合条件的矩阵乘法。设置 `--hex-mm-select 3`，并使用 `--hex-mm-fwht 0` 运行纯 INT HMX，或使用 `--hex-mm-fwht 1` 启用在线 block-32 FWHT 旋转。
 
@@ -247,10 +260,11 @@ geniex --hex-mm-select 3 --hex-mm-fwht 1 infer MODEL \
 
 ## **`geniex-bench`**
 
-`geniex-bench` 是独立于 `geniex` CLI 的基准测试程序，可直接通过 GenieX C API 测量 TTFT、prefill 和 decode 速度。下载与完整使用方法参见[基准测试教程](/cn/tutorials/benchmarking)。与 HMX 相关的参数如下：
+`geniex-bench` 是独立于 `geniex` CLI 的基准测试程序，可直接通过 GenieX C API 测量 TTFT、prefill 和 decode 速度。下载与完整使用方法参见[基准测试教程](/cn/tutorials/benchmarking)。与 HMX 和 GGUF 加载相关的参数如下：
 
 | 标志 | 默认值 | 说明 |
 |---|---|---|
+| `--load-mode`、`--lazy-mode`、`--no-repack` | 插件默认 | GGUF 加载方式，见上文“内存映射加载 GGUF”（仅 `llama_cpp`）。 |
 | `--hex-mm-select` | 继承 | Hexagon 矩阵乘法引擎：`0` 关闭、`1` HVX、`2` FP16 HMX、`3` W8A8 INT HMX（仅 `llama_cpp`）。 |
 | `--hex-mm-fwht` | 继承 | W8A8 INT HMX block-32 FWHT 旋转：`0` 关闭、`1` 开启（仅 `llama_cpp`）。 |
 | `--hex-fa-select` | 继承 | Hexagon flash attention 引擎：`0` 关闭、`1` HVX、`2` FP16 HMX、`3` W8A8 HMX（仅 `llama_cpp`）。 |

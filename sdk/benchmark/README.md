@@ -221,6 +221,8 @@ Run `geniex-bench --help` for the full flag list.
 - `--power-mode MODE` sets the HTP power/clock-management mode, shared by
   qairt and llama_cpp (default: `burst`); see
   [`notes/run.md`](../../notes/run.md#power-mode) for the full alias table
+- `--load-mode MODE`, `--lazy-mode MODE` and `--no-repack` set llama_cpp's GGUF
+  loading (same values as llama.cpp's flags); see [Memory-mapped GGUF loading](../../docs/en/run/cli/reference.mdx#memory-mapped-gguf-loading)
 
 ## Per-cell JSON shape
 

@@ -38,7 +38,9 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
 
     const Device              device = classify_device(input->device_id, input->config.n_gpu_layers);
     const geniex_ModelConfig& config = input->config;
-    llama_model_params        mpar   = build_model_params(config, device);
+    auto                      built  = build_model_params(config, device);
+    if (!built) return GENIEX_ERROR_COMMON_INVALID_INPUT;
+    llama_model_params mpar = *built;
 
     // MoE override + null terminator; must outlive the load_from_file call below.
     llama_model_tensor_buft_override tensor_overrides[2];
@@ -1006,7 +1008,9 @@ int32_t LlamaLlm::setup_speculative(
             return GENIEX_ERROR_COMMON_INVALID_INPUT;
         }
 
-        llama_model_params dmpar = build_model_params(config, device);
+        auto built = build_model_params(config, device);
+        if (!built) return GENIEX_ERROR_COMMON_INVALID_INPUT;
+        llama_model_params dmpar = *built;
         dmpar.load_mtp           = is_mtp;
         auto selection           = resolve_devices(device_id);
         if (selection) {
