@@ -4,7 +4,11 @@
 package middleware
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
 )
@@ -56,7 +60,24 @@ var pendingRelease func()
 // dropped from the queue because its client disconnected.
 const statusClientClosedRequest = 499
 
+// Buffer request bodies before queuing so net/http can detect disconnects.
+// The limit also bounds the memory consumed by each queued request.
+const maxQueuedBodyBytes = 64 << 20
+
 func GIL(c *gin.Context) {
+	if c.Request.Body != nil && c.Request.Body != http.NoBody {
+		body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxQueuedBodyBytes))
+		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				c.AbortWithStatus(http.StatusRequestEntityTooLarge)
+			} else {
+				c.AbortWithStatus(http.StatusBadRequest)
+			}
+			return
+		}
+		c.Request.Body = io.NopCloser(bytes.NewReader(body))
+	}
 	// Block rather than fail so briefly queued requests don't 429, but stop
 	// waiting once the client is gone: otherwise an abandoned request (e.g. an
 	// opencode retry after a timeout) still runs a full model load or

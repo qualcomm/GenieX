@@ -4,9 +4,13 @@
 package service
 
 import (
+	"bytes"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -211,11 +215,49 @@ func TestStatusLifecycle(t *testing.T) {
 	}
 }
 
-// watchLoad reports a load that outlives the interval and stops once the load
-// returns.
+type watchLogWriter struct {
+	mu      sync.Mutex
+	buf     bytes.Buffer
+	written chan struct{}
+}
+
+func (w *watchLogWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n, err := w.buf.Write(p)
+	select {
+	case w.written <- struct{}{}:
+	default:
+	}
+	return n, err
+}
+
+func (w *watchLogWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
 func TestWatchLoadStopsWhenLoadReturns(t *testing.T) {
+	logs := &watchLogWriter{written: make(chan struct{}, 1)}
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
 	stop := watchLoad("m", types.ModelParam{}, 5*time.Millisecond)
-	// Let the watcher tick at least once, then stop it; neither may block or panic.
-	time.Sleep(20 * time.Millisecond)
+	select {
+	case <-logs.written:
+	case <-time.After(2 * time.Second):
+		stop()
+		t.Fatal("watcher did not log a slow load")
+	}
 	stop()
+	got := logs.String()
+	if !strings.Contains(got, "model load still running") || !strings.Contains(got, "model=m") {
+		t.Fatalf("unexpected watchdog log: %q", got)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if after := logs.String(); after != got {
+		t.Fatalf("watcher logged after stop: %q", after)
+	}
 }

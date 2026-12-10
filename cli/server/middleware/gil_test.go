@@ -5,13 +5,49 @@ package middleware
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 )
+
+type observedBody struct {
+	io.ReadCloser
+	read chan struct{}
+}
+
+func (b *observedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF {
+		select {
+		case <-b.read:
+		default:
+			close(b.read)
+		}
+	}
+	return n, err
+}
+
+type failedBody struct{}
+
+func (failedBody) Read([]byte) (int, error) { return 0, errors.New("interrupted upload") }
+func (failedBody) Close() error             { return nil }
+
+func awaitSignal(t *testing.T, ch <-chan struct{}, message string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(3 * time.Second):
+		t.Fatal(message)
+	}
+}
 
 func serveWith(handler gin.HandlerFunc) {
 	gin.SetMode(gin.TestMode)
@@ -109,4 +145,120 @@ func TestGILCancelledWaiterDoesNotLeakLock(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	GILock.Unlock()
+}
+
+func TestGILSkipsDisconnectedPost(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	bodyRead := make(chan struct{})
+	disconnected := make(chan struct{})
+	finished := make(chan struct{})
+	ran := make(chan struct{}, 1)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Request.Body = &observedBody{ReadCloser: c.Request.Body, read: bodyRead}
+		context.AfterFunc(c.Request.Context(), func() { close(disconnected) })
+		defer close(finished)
+		c.Next()
+	}, GIL)
+	r.POST("/", func(*gin.Context) { ran <- struct{}{} })
+	s := httptest.NewServer(r)
+	defer s.Close()
+
+	GILock.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			GILock.Unlock()
+		}
+	}()
+	conn, err := net.Dial("tcp", s.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	body := `{"message":"hello"}`
+	if _, err := fmt.Fprintf(conn, "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: %d\r\n\r\n%s", len(body), body); err != nil {
+		t.Fatal(err)
+	}
+	awaitSignal(t, bodyRead, "request body was not read")
+	conn.Close()
+	awaitSignal(t, disconnected, "disconnect was not detected while queued")
+	awaitSignal(t, finished, "cancelled request did not leave the queue")
+	GILock.Unlock()
+	locked = false
+	select {
+	case <-ran:
+		t.Fatal("handler ran after client disconnected")
+	default:
+	}
+}
+
+func TestGILPreservesQueuedPostBody(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	bodyRead := make(chan struct{})
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Request.Body = &observedBody{ReadCloser: c.Request.Body, read: bodyRead}
+		c.Next()
+	}, GIL)
+	r.POST("/", func(c *gin.Context) {
+		body, err := io.ReadAll(c.Request.Body)
+		if err != nil {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		c.String(http.StatusOK, "%s", body)
+	})
+	s := httptest.NewServer(r)
+	defer s.Close()
+
+	GILock.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			GILock.Unlock()
+		}
+	}()
+	const body = `{"message":"hello"}`
+	result := make(chan string, 1)
+	go func() {
+		resp, err := http.Post(s.URL, "application/json", strings.NewReader(body))
+		if err != nil {
+			result <- err.Error()
+			return
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			result <- err.Error()
+			return
+		}
+		result <- fmt.Sprintf("%d %s", resp.StatusCode, data)
+	}()
+	awaitSignal(t, bodyRead, "request body was not read")
+	GILock.Unlock()
+	locked = false
+	select {
+	case got := <-result:
+		if want := "200 " + body; got != want {
+			t.Fatalf("response = %q, want %q", got, want)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("queued request did not complete")
+	}
+}
+
+func TestGILRejectsFailedBodyRead(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ran := false
+	r := gin.New()
+	r.Use(GIL)
+	r.POST("/", func(*gin.Context) { ran = true })
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req.Body = failedBody{}
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if ran || rec.Code != http.StatusBadRequest {
+		t.Fatalf("handler ran = %v, status = %d; want false, 400", ran, rec.Code)
+	}
 }
