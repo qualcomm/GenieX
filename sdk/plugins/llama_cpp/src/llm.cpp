@@ -118,8 +118,7 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
         return tp_ret;
     }
 
-    this->ctx = warmup_with_ubatch_fallback(this->model, this->ctx, cpar, config, device, this->pools_);
-    if (!this->ctx) {
+    if (!warmup_with_ubatch_fallback(this->model, this->ctx, cpar, config, device, this->pools_)) {
         return GENIEX_ERROR_COMMON_MODEL_LOAD;
     }
 

@@ -581,7 +581,7 @@ Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, 
     return layout;
 }
 
-llama_context* warmup_with_ubatch_fallback(llama_model* model, llama_context* ctx, llama_context_params& cpar,
+bool warmup_with_ubatch_fallback(llama_model* model, llama_context*& ctx, llama_context_params& cpar,
     const geniex_ModelConfig& config, Device device, const Threadpools& pools) {
     constexpr uint32_t kMinUbatch = 128;
     const bool         ladder     = device == Device::NPU && config.n_ubatch <= 0;
@@ -590,7 +590,7 @@ llama_context* warmup_with_ubatch_fallback(llama_model* model, llama_context* ct
             // A two-token warmup can pass while a full ubatch still fails to map (Gemma4-E4B on IQ9 at 512), so the
             // retry only helps if the warmup decodes as many tokens as a prefill chunk.
             warmup_context(model, ctx, ladder ? cpar.n_ubatch : 0);
-            return ctx;
+            return true;
         } catch (const std::exception& e) {
             if (!ladder || cpar.n_ubatch <= kMinUbatch) throw;
             const uint32_t failed = cpar.n_ubatch;
@@ -599,7 +599,7 @@ llama_context* warmup_with_ubatch_fallback(llama_model* model, llama_context* ct
         }
         llama_free(ctx);
         ctx = llama_init_from_model(model, cpar);
-        if (!ctx) return nullptr;
+        if (!ctx) return false;
         pools.reattach(ctx);
     }
 }

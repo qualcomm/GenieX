@@ -60,8 +60,9 @@ class Threadpools;
 // warmup_context(), retrying at a smaller ubatch. HTP buffers are mapped on first use, so a compute buffer that does
 // not fit next to the weights only fails here (e.g. Gemma4-26B on X2 Elite at 1024). On NPU with n_ubatch unset, warm
 // up with a full ubatch of tokens, and on failure recreate ctx at half the ubatch (down to 128) and retry; otherwise
-// rethrow. Returns the warmed-up ctx (possibly a new one), or nullptr if recreating it failed.
-llama_context* warmup_with_ubatch_fallback(llama_model* model, llama_context* ctx, llama_context_params& cpar,
+// rethrow. ctx is replaced in place, so it stays the live context even when this throws; false if recreating it failed
+// (ctx is then nullptr).
+bool warmup_with_ubatch_fallback(llama_model* model, llama_context*& ctx, llama_context_params& cpar,
     const geniex_ModelConfig& config, Device device, const Threadpools& pools);
 
 // Set mpar.devices from a resolve_devices() result. selection may be filled in place and must outlive the load,
