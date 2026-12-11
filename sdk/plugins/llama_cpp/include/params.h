@@ -31,7 +31,7 @@ bool iq9_host();
 bool sm8650_host();
 
 // Default GGML_HEXAGON_DEVICES on Linux (non-Android) hosts. Dual-NPU targets get two devices that each row-split
-// across both NPUs; IQ9 (QCS9075) additionally exposes single sessions for select_iq9_npu_devices.
+// across both NPUs; IQ9 (QCS9075) additionally exposes the layer-split devices for select_iq9_npu_devices.
 const char* linux_hexagon_devices();
 
 // True when GGML_HEXAGON_DEVICES is the IQ9 default layout from linux_hexagon_devices().
@@ -47,8 +47,8 @@ struct Iq9NpuLayout {
 
 // IQ9: an HTP session maps only ~1 GiB, so a >= 2 GiB model on the default HTP0 fails to load. When the caller asked
 // for plain `npu` (selection is just HTP0) and the IQ9 default layout is in effect, replace the selection with a
-// layer split over the single sessions sized to the model file, and return the tensor split / host-buffer setting that
-// go with it. Leaves explicit device lists alone.
+// layer split sized to the model file, and return the tensor split / host-buffer setting that go with it. Leaves
+// explicit device lists alone.
 Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, const char* model_path);
 
 // SM8650: one HTP session cannot map a model with per-layer embeddings (Gemma4-E2B/E4B, 1.5-2.2 GiB) in its host
