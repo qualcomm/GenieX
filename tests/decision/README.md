@@ -133,8 +133,9 @@ models, quantizations, modalities, backends, and results in the PR's Test plan.
 Omni budgets text to at most 16384 tokens, independently of the configured context.
 The prepared question must still fit both context and physical batch; a 4096-token
 context may reject a truncated long input. GPU defaults generally allow 512 tokens
-per question (CLI QCS6490 / RB3 Gen 2: 256), Linux NPU 128, and Windows/Android NPU 1024. CPU defaults follow context
-size; SDK-explicit limits are honored. Use CPU for questions exceeding accelerator
+per question (CLI QCS6490 / RB3 Gen 2: 256), and NPU defaults to 1024 on Linux,
+Windows, and Android. NPU allocation fallback can reduce that limit. CPU defaults
+follow context size; SDK-explicit limits are honored. Use CPU for questions exceeding accelerator
 limits. d1-2B reserves one final-token logits row per sequence; only Omni reserves
 all mask rows. Model-free checks cover `n_seq_max` 1, 2, and 4; real d1-2B checks
 load these contexts and require identical predicate/choice/score probabilities.

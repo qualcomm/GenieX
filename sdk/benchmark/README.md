@@ -73,6 +73,12 @@ docker run --rm -u $(id -u):$(id -g) \
 
 ## Run
 
+For IQ9 dual-NPU FP16 HMX and W8A8 HMX with or without FWHT, see the
+[engine comparison commands and C API setup](../plugins/llama_cpp/README.md).
+`--hex-mm-select`, `--hex-mm-fwht`, and `--hex-fa-select` configure the
+Hexagon backend before initialization; `-ub / --ubatch-size` controls the
+physical batch size. Engine settings apply to every matrix cell in a process.
+
 The binary loads `geniex.dll` / `libgeniex.so` and the per-plugin backends the
 same way the Python binding does — from the installed `pkg-geniex/lib` layout
 (with plugin libraries in subdirectories). On Windows run it from the build/install
@@ -215,6 +221,8 @@ Run `geniex-bench --help` for the full flag list.
 - `--power-mode MODE` sets the HTP power/clock-management mode, shared by
   qairt and llama_cpp (default: `burst`); see
   [`notes/run.md`](../../notes/run.md#power-mode) for the full alias table
+- `--load-mode MODE`, `--lazy-mode MODE` and `--no-repack` set llama_cpp's GGUF
+  loading (same values as llama.cpp's flags); see [Memory-mapped GGUF loading](../../docs/en/run/cli/reference.mdx#memory-mapped-gguf-loading)
 
 ## Per-cell JSON shape
 

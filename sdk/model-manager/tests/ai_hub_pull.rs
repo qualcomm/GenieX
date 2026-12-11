@@ -5,6 +5,7 @@
 //! range-read straight into a flat model dir and never lands on disk.
 
 use geniex_model::error::Result;
+use geniex_model::manifest::ModelType;
 use geniex_model::pull::pull_with_source;
 use geniex_model::source::ai_hub::{list_supported_chipsets, AiHubConfig, AiHubSource};
 use geniex_model::store::Store;
@@ -27,6 +28,7 @@ async fn serve_release(
     server: &MockServer,
     chipsets: serde_json::Value,
     assets: serde_json::Value,
+    tags: &[&str],
 ) {
     let base = release(server);
     let manifest = json!({
@@ -35,6 +37,7 @@ async fn serve_release(
             "id": "testnet",
             "display_name": "TestNet",
             "domain": "MODEL_DOMAIN_GENERATIVE_AI",
+            "tags": tags,
             "manifest_urls": { "release_assets": format!("{base}/models/testnet/release-assets.json") },
         }],
     });
@@ -64,17 +67,17 @@ fn config(server: &MockServer, chipset: &str, cache: &std::path::Path) -> AiHubC
 async fn pull_testnet(
     server: &MockServer,
     chipset: &str,
-) -> (Result<()>, Store, tempfile::TempDir) {
-    let (store, tmp) = temp_store();
+    store: &Store,
+    cache: &std::path::Path,
+) -> Result<()> {
     let transport = fast_transport();
     let src = AiHubSource::with_transport(
         "TestNet".to_string(),
         "tests/TestNet".to_string(),
-        config(server, chipset, tmp.path()),
+        config(server, chipset, cache),
         transport.clone(),
     );
-    let res = pull_with_source(&store, "tests/TestNet", Box::new(src), transport, None).await;
-    (res, store, tmp)
+    pull_with_source(store, "tests/TestNet", Box::new(src), transport, None).await
 }
 
 #[tokio::test]
@@ -99,12 +102,15 @@ async fn ai_hub_pull_writes_manifest_and_extracts_flat() {
             "download_url": asset_url,
             "uncompressed_size": zip.len(),
         }]),
+        &["MODEL_TAG_LLM", "MODEL_TAG_VLM", "MODEL_TAG_GENERATIVE_AI"],
     )
     .await;
     mount_ranged(&server, &rel_path("models/testnet/assets/SM8650.zip"), zip).await;
 
-    let (res, store, tmp) = pull_testnet(&server, "sd8g3").await;
-    res.expect("ai hub pull");
+    let (store, tmp) = temp_store();
+    pull_testnet(&server, "sd8g3", &store, tmp.path())
+        .await
+        .expect("ai hub pull");
 
     let model_dir = tmp.path().join("models/tests/TestNet");
     let mut on_disk: Vec<String> = std::fs::read_dir(&model_dir)
@@ -121,6 +127,7 @@ async fn ai_hub_pull_writes_manifest_and_extracts_flat() {
     assert!(!on_disk.iter().any(|n| n.ends_with(".zip")), "{on_disk:?}");
 
     let mf = store.get_manifest("tests/TestNet").unwrap();
+    assert_eq!(mf.model_type, ModelType::Vlm);
     assert_eq!(
         (mf.plugin_id.as_str(), mf.precision.as_str()),
         ("qairt", "")
@@ -133,6 +140,16 @@ async fn ai_hub_pull_writes_manifest_and_extracts_flat() {
         "{:?}",
         mf.extra_files
     );
+
+    // An existing cache with the old classification can be repaired by pulling again.
+    store
+        .set_model_type("tests/TestNet", ModelType::Llm)
+        .unwrap();
+    pull_testnet(&server, "sd8g3", &store, tmp.path())
+        .await
+        .expect("ai hub re-pull");
+    let (_, paths) = store.get_paths("tests/TestNet").unwrap();
+    assert_eq!(paths.model_type, ModelType::Vlm);
 }
 
 #[tokio::test]
@@ -147,11 +164,14 @@ async fn ai_hub_pull_errors_when_chipset_unknown() {
             "precision": "PRECISION_FP16",
             "download_url": format!("{}/unused.zip", server.uri()),
         }]),
+        &[],
     )
     .await;
 
-    let (res, _store, _tmp) = pull_testnet(&server, "UnknownChip").await;
-    let err = res.expect_err("expected chipset mismatch error");
+    let (store, tmp) = temp_store();
+    let err = pull_testnet(&server, "UnknownChip", &store, tmp.path())
+        .await
+        .expect_err("expected chipset mismatch error");
     assert!(err.to_string().contains("not available"), "{err}");
 }
 

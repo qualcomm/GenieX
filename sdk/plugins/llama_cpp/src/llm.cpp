@@ -38,7 +38,9 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
 
     const Device              device = classify_device(input->device_id, input->config.n_gpu_layers);
     const geniex_ModelConfig& config = input->config;
-    llama_model_params        mpar   = build_model_params(config, device);
+    auto                      built  = build_model_params(config, device);
+    if (!built) return GENIEX_ERROR_COMMON_INVALID_INPUT;
+    llama_model_params mpar = *built;
 
     // MoE override + null terminator; must outlive the load_from_file call below.
     llama_model_tensor_buft_override tensor_overrides[2];
@@ -67,6 +69,7 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
     // Same lifetime as selection: mpar.tensor_split points into it.
     const Iq9NpuLayout iq9 = select_iq9_npu_devices(*selection, input->model_path);
     if (!iq9.tensor_split.empty()) mpar.tensor_split = iq9.tensor_split.data();
+    if (iq9.no_host || (device == Device::NPU && sm8650_no_host(input->model_path))) mpar.no_host = true;
     apply_device_selection(mpar, *selection, device);
 
     // FIX: HTP backend patch
@@ -85,8 +88,12 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
     // needs its rollback snapshots and per-draft logits rows sized up front.
     std::optional<common_params_speculative> spar = build_speculative_params(config);
 
-    llama_context_params cpar = build_context_params(config, /*n_ctx_default=*/4096, device, spar ? &*spar : nullptr);
-    apply_iq9_npu_ubatch(iq9, config, this->model, cpar);
+    // NPU: reserve only the last logits row. With n_batch rows the logits alone take n_ubatch * n_vocab floats of the
+    // compute buffer (~970 MiB for Qwen3.5-4B at 1024), too large to map on IQ9. forward_logits chunks to fit.
+    const OutputReservation reservation =
+        device == Device::NPU ? OutputReservation::LastPerSequence : OutputReservation::Batch;
+    llama_context_params cpar =
+        build_context_params(config, /*n_ctx_default=*/4096, device, spar ? &*spar : nullptr, reservation);
     if (device == Device::GPU) {
         char arch[32] = {};
         llama_model_meta_val_str(this->model, "general.architecture", arch, sizeof(arch));
@@ -98,7 +105,8 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
     // Keep accelerator microbatch safety limits; only CPU defaults expand to
     // hold an entire non-causal question. Explicit SDK limits remain honored.
     configure_decision_context(this->model, cpar, config.n_batch <= 0, config.n_ubatch <= 0 && device == Device::CPU);
-    this->ctx = llama_init_from_model(this->model, cpar);
+    this->n_outputs_max = cpar.n_outputs_max;
+    this->ctx           = llama_init_from_model(this->model, cpar);
     if (!this->ctx) {
         return GENIEX_ERROR_COMMON_MODEL_LOAD;
     }
@@ -110,7 +118,10 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
         return tp_ret;
     }
 
-    warmup_context(this->model, this->ctx);
+    this->ctx = warmup_with_ubatch_fallback(this->model, this->ctx, cpar, config, device, this->pools_);
+    if (!this->ctx) {
+        return GENIEX_ERROR_COMMON_MODEL_LOAD;
+    }
 
     // Speculative decoding: optional, keyed on a non-empty spec_type ("none" also
     // disables). Failure is non-fatal — we log and fall back to plain decoding.
@@ -596,7 +607,9 @@ int32_t LlamaLlm::get_model_info(geniex_LlmModelInfo* output) {
 int32_t LlamaLlm::forward_logits(const geniex_LlmForwardLogitsInput* input, geniex_LlmForwardLogitsOutput* output) {
     if (!this->ctx || !this->model) return GENIEX_ERROR_COMMON_NOT_INITIALIZED;
     if (!input || !output) return GENIEX_ERROR_COMMON_INVALID_INPUT;
-    if (!input->input_ids || input->input_ids_count <= 0) return GENIEX_ERROR_COMMON_INVALID_INPUT;
+    const bool has_input_ids   = input->input_ids != nullptr && input->input_ids_count > 0;
+    const bool has_prompt_utf8 = input->prompt_utf8 != nullptr;
+    if (!has_input_ids && !has_prompt_utf8) return GENIEX_ERROR_COMMON_INVALID_INPUT;
     const bool cacheless = !llama_get_memory(this->ctx);
     if (cacheless && input->all_positions) return GENIEX_ERROR_COMMON_PARAM_NOT_SUPPORTED;
 
@@ -604,11 +617,23 @@ int32_t LlamaLlm::forward_logits(const geniex_LlmForwardLogitsInput* input, geni
     const int          n_vocab = llama_vocab_n_tokens(vocab);
     const int          n_ctx   = llama_n_ctx(this->ctx);
     const int          n_batch = llama_n_batch(this->ctx);
-    const int          n_tok   = input->input_ids_count;
+
+    std::vector<llama_token> tokens;
+    if (has_input_ids) {
+        tokens.assign(input->input_ids, input->input_ids + input->input_ids_count);
+    } else {
+        try {
+            tokens = common_tokenize(vocab, std::string(input->prompt_utf8), true, true);
+        } catch (const std::exception& e) {
+            return GENIEX_ERROR_LLM_TOKENIZATION_FAILED;
+        }
+        if (tokens.empty()) return GENIEX_ERROR_LLM_TOKENIZATION_FAILED;
+    }
+    const int n_tok = static_cast<int>(tokens.size());
 
     for (int i = 0; i < n_tok; i++) {
-        if (input->input_ids[i] < 0 || input->input_ids[i] >= n_vocab) {
-            GENIEX_LOG_ERROR("forward_logits: token ID out of range: {}", input->input_ids[i]);
+        if (tokens[i] < 0 || tokens[i] >= n_vocab) {
+            GENIEX_LOG_ERROR("forward_logits: token ID out of range: {}", tokens[i]);
             return GENIEX_ERROR_COMMON_INVALID_INPUT;
         }
     }
@@ -630,14 +655,17 @@ int32_t LlamaLlm::forward_logits(const geniex_LlmForwardLogitsInput* input, geni
     std::vector<float> all_logits;
     all_logits.reserve(static_cast<size_t>(all_positions ? n_tok : 1) * n_vocab);
 
+    // Every position is an output row, so a chunk must fit the context's reserved rows.
+    const int chunk = all_positions && this->n_outputs_max > 0 ? std::min<int>(n_batch, this->n_outputs_max) : n_batch;
+
     int32_t     rc    = GENIEX_SUCCESS;
-    llama_batch batch = llama_batch_init(n_batch, 0, 1);
-    for (int start = 0; start < n_tok; start += n_batch) {
-        const int n    = std::min(n_batch, n_tok - start);
+    llama_batch batch = llama_batch_init(chunk, 0, 1);
+    for (int start = 0; start < n_tok; start += chunk) {
+        const int n    = std::min(chunk, n_tok - start);
         batch.n_tokens = n;
         for (int j = 0; j < n; j++) {
             const int abs_pos  = start + j;
-            batch.token[j]     = input->input_ids[abs_pos];
+            batch.token[j]     = tokens[abs_pos];
             batch.pos[j]       = abs_pos;
             batch.n_seq_id[j]  = 1;
             batch.seq_id[j][0] = 0;
@@ -980,7 +1008,9 @@ int32_t LlamaLlm::setup_speculative(
             return GENIEX_ERROR_COMMON_INVALID_INPUT;
         }
 
-        llama_model_params dmpar = build_model_params(config, device);
+        auto built = build_model_params(config, device);
+        if (!built) return GENIEX_ERROR_COMMON_INVALID_INPUT;
+        llama_model_params dmpar = *built;
         dmpar.load_mtp           = is_mtp;
         auto selection           = resolve_devices(device_id);
         if (selection) {

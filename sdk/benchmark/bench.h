@@ -111,14 +111,17 @@ typedef struct {
 
     /* Prefill-only raw-logits mode (--logits): one forward pass over the prompt,
      * no decode loop. Bypasses the timing/warmup/repeat machinery entirely. */
-    bool    logits_mode;
-    bool    logits_last_only;        /* default: every position; set to emit only the last token's row */
-    int32_t logits_top_n;            /* per row, emit only the top-N (token_id, logit) pairs */
-    int32_t token_callback_delay_us; /* per-token busy-wait in on_token; 0 = no-op */
-    int32_t n_ctx;
-    int32_t n_ubatch;
-    int32_t n_threads;
-    int32_t ngl_override; /* -1 = use resolved alias default; >=0 overrides */
+    bool        logits_mode;
+    bool        logits_last_only;        /* default: every position; set to emit only the last token's row */
+    int32_t     logits_top_n;            /* per row, emit only the top-N (token_id, logit) pairs */
+    int32_t     token_callback_delay_us; /* per-token busy-wait in on_token; 0 = no-op */
+    int32_t     n_ctx;
+    int32_t     n_ubatch;
+    int32_t     n_threads;
+    int32_t     ngl_override;  /* -1 = use resolved alias default; >=0 overrides */
+    const char* hex_mm_select; /* NULL = inherit GGML_HEXAGON_MM_SELECT */
+    const char* hex_mm_fwht;   /* NULL = inherit GGML_HEXAGON_MM_FWHT */
+    const char* hex_fa_select; /* NULL = inherit GGML_HEXAGON_FA_SELECT */
 
     const char* spec_type;    /* speculative type(s), comma-separated (llama_cpp); NULL = disabled */
     const char* draft_model;  /* draft/MTP GGUF for draft-* spec types (NULL for ngram-*) */
@@ -129,6 +132,11 @@ typedef struct {
     /* HTP power/clock-management mode, shared by qairt and llama_cpp;
      * NULL / "" / "default" = burst. */
     const char* power_mode;
+
+    /* GGUF loading (llama_cpp); NULL = plugin default. */
+    const char* load_mode;
+    const char* lazy_mode;
+    bool        no_repack;
 
     /* QAIRT runtime override (qairt); NULL = GENIEX_QAIRT_LIB, then the bundled runtime.
      * Run-wide, not per cell: the QNN libraries load once per process. */

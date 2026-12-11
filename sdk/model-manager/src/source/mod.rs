@@ -19,6 +19,7 @@ use async_trait::async_trait;
 use url::Url;
 
 use crate::error::{Error, Result};
+use crate::manifest::gguf::Header;
 use crate::manifest::infer::{infer_manifest_from_names, untagged_gguf_names, ManifestHint};
 use crate::manifest::{ModelFileInfo, ModelManifest, ModelType};
 
@@ -29,7 +30,7 @@ const CONFIG_FILE: &str = "config.json";
 #[async_trait]
 pub(crate) trait RepoFiles: Sync {
     async fn read(&self, name: &str) -> Result<Vec<u8>>;
-    async fn header_quant(&self, name: &str, size: u64) -> Option<String>;
+    async fn header(&self, name: &str, size: u64) -> Header;
 }
 
 /// The repo's own `geniex.json` when it loads, else one inferred from `listing`.
@@ -65,8 +66,14 @@ pub(crate) async fn resolve_manifest(
     }
     for file in untagged_gguf_names(&names) {
         let size = sizes.get(file).copied().unwrap_or(0).max(0) as u64;
-        if let Some(q) = repo.header_quant(file, size).await {
-            hint.header_quants.insert(file.clone(), q);
+        match repo.header(file, size).await {
+            Header::Quant(q) => {
+                hint.header_quants.insert(file.clone(), q);
+            }
+            Header::NotWeight => {
+                hint.non_weights.insert(file.clone());
+            }
+            Header::Unknown => {}
         }
     }
     infer_manifest_from_names(name, &names, &sizes, hint)

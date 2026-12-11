@@ -12,7 +12,15 @@ from ctypes import byref, c_void_p
 
 from . import _progress
 from . import model_manager as _mm
-from ._ffi._api import GenieXError, _check, ensure_init, get_runtime_list, load_library, resolve_device
+from ._ffi._api import (
+    GenieXError,
+    _check,
+    ensure_init,
+    get_runtime_list,
+    load_library,
+    resolve_device,
+    set_llama_cpp_hexagon_config,
+)
 from ._ffi._types import geniex_LlmCreateInput, geniex_ModelConfig, geniex_VlmCreateInput
 from .model_manager import ProgressCallback
 from .modeling import GenieXLLM, GenieXVLM
@@ -260,9 +268,16 @@ def _build_model_config(plugin_id: str | None, n_ctx: int, n_gpu_layers: int, **
         'spec_n_max',
         'spec_n_min',
     }
-    _bool_fields = {'enable_thinking'}
+    _bool_fields = {'enable_thinking', 'no_repack'}
     _float_fields = {'spec_p_min'}
-    _str_fields = {'chat_template_path', 'chat_template_content', 'spec_type', 'spec_draft_model'}
+    _str_fields = {
+        'chat_template_path',
+        'chat_template_content',
+        'spec_type',
+        'spec_draft_model',
+        'load_mode',
+        'lazy_mode',
+    }
     for k, v in kwargs.items():
         if k in _int_fields:
             setattr(cfg, k, int(v))
@@ -407,6 +422,10 @@ class AutoModelForCausalLM:
         When the model is detected as multimodal (e.g. phi4_multimodal,
         qwen3.5-vl, gemma4), a :class:`GenieXVLM` is returned instead.
         """
+        hex_mm_select = int(kwargs.pop('hex_mm_select', -1))
+        hex_mm_fwht = int(kwargs.pop('hex_mm_fwht', -1))
+        hex_fa_select = int(kwargs.pop('hex_fa_select', -1))
+        set_llama_cpp_hexagon_config(hex_mm_select, hex_mm_fwht, hex_fa_select)
         ensure_init()
         model_path, _mmproj, _tok, paths = _resolve_model_sources(
             model_name_or_path,
@@ -497,6 +516,10 @@ class AutoModelForVision2Seq:
         the bundle directly. ``mmproj_path`` is an optional override for the
         multimodal projector file.
         """
+        hex_mm_select = int(kwargs.pop('hex_mm_select', -1))
+        hex_mm_fwht = int(kwargs.pop('hex_mm_fwht', -1))
+        hex_fa_select = int(kwargs.pop('hex_fa_select', -1))
+        set_llama_cpp_hexagon_config(hex_mm_select, hex_mm_fwht, hex_fa_select)
         ensure_init()
         model_path, _mmproj, _tok, paths = _resolve_model_sources(
             model_name_or_path,

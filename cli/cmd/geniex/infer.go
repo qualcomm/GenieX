@@ -33,6 +33,7 @@ var (
 	// disableStream *bool // reuse in run.go
 	ngl            int32
 	nctx           int32
+	batch          int32
 	ubatch         int32
 	maxTokens      int32
 	stop           []string
@@ -54,6 +55,9 @@ var (
 	draftMin       int32
 	draftPMin      float32
 	powerMode      string
+	loadMode       string
+	lazyMode       string
+	noRepack       bool
 
 	// sampler config
 	temperature       float32
@@ -91,7 +95,12 @@ var (
 		modelLoadFlags.StringVarP(&computeUnit, "compute", "c", "", "compute unit to run on: cpu, gpu, npu, hybrid, or an explicit device list like HTP0,HTP1,HTP2,HTP3 (llama_cpp only) (default: npu; cpu in the CPU-only build)")
 		modelLoadFlags.Int32VarP(&ngl, "ngl", "n", -1, "number of layers to offload to gpu/npu, -1 = all (llama_cpp only)")
 		modelLoadFlags.Int32VarP(&nctx, "nctx", "", 4096, "context window size; raise to extend context (llama_cpp only)")
+		modelLoadFlags.Int32Var(&batch, "batch", 0, "logical batch size; 0 = SDK default (llama_cpp only)")
+		modelLoadFlags.Int32Var(&ubatch, "ubatch", 0, "physical batch size; 0 = SDK default (llama_cpp only)")
 		modelLoadFlags.StringVarP(&powerMode, "power-mode", "", "", "HTP power/clock-management mode: low_power_saver, power_saver, high_power_saver, low_balanced, balanced, high_performance, sustained_high_performance, burst (default: burst)")
+		modelLoadFlags.StringVar(&loadMode, "load-mode", "", "GGUF load mode: none, mmap, mlock, mmap+mlock, dio, auto (default: mmap on Linux CPU, none elsewhere) (llama_cpp only)")
+		modelLoadFlags.StringVar(&lazyMode, "lazy-mode", "", "read per-layer embedding rows from disk on demand: off, auto, on; on/auto need an mmap load mode (default: auto) (llama_cpp only)")
+		modelLoadFlags.BoolVar(&noRepack, "no-repack", false, "disable CPU weight repacking so weights stay in the mapped file (llama_cpp only)")
 		return modelLoadFlags
 	}()
 	llmFlags = func() *pflag.FlagSet {
@@ -436,6 +445,7 @@ func inferLLM(ctx context.Context, paths *geniex_sdk.ModelPaths, resolvedPowerMo
 		DeviceID:  deviceID,
 		Config: geniex_sdk.ModelConfig{
 			NCtx:           nctxResolved,
+			NBatch:         batch,
 			NUbatch:        ubatch,
 			NGpuLayers:     nglResolved,
 			SpecType:       resolvedSpecType,
@@ -444,6 +454,9 @@ func inferLLM(ctx context.Context, paths *geniex_sdk.ModelPaths, resolvedPowerMo
 			SpecNMin:       draftMin,
 			SpecPMin:       draftPMin,
 			PowerMode:      resolvedPowerMode,
+			LoadMode:       loadMode,
+			LazyMode:       lazyMode,
+			NoRepack:       noRepack,
 		},
 	})
 	spin.Stop()
@@ -639,9 +652,13 @@ func inferVLM(paths *geniex_sdk.ModelPaths, resolvedPowerMode geniex_sdk.PowerMo
 		VitDeviceID: vitComputeUnit,
 		Config: geniex_sdk.ModelConfig{
 			NCtx:       nctxResolved,
+			NBatch:     batch,
 			NUbatch:    ubatch,
 			NGpuLayers: nglResolved,
 			PowerMode:  resolvedPowerMode,
+			LoadMode:   loadMode,
+			LazyMode:   lazyMode,
+			NoRepack:   noRepack,
 		},
 	})
 	spin.Stop()

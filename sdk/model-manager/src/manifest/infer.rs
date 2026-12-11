@@ -3,12 +3,12 @@
 
 //! Infer a `ModelManifest` for sources that ship no `geniex.json`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 
 use crate::error::{Error, Result};
-use crate::manifest::{ModelFileInfo, ModelManifest, ModelType};
+use crate::manifest::{find_quant, ModelFileInfo, ModelManifest, ModelType};
 
 #[derive(Debug, Default, Clone)]
 pub struct ManifestHint {
@@ -19,7 +19,11 @@ pub struct ManifestHint {
     pub config_json_bytes: Option<Vec<u8>>,
     /// Quant from a GGUF's `general.file_type`, keyed by filename.
     pub header_quants: HashMap<String, String>,
+    /// Untagged GGUFs whose header says they are no model (LoRA adapters, imatrix).
+    pub non_weights: HashSet<String>,
 }
+
+pub(crate) const UD_PREFIX: &str = "UD-";
 
 /// Preferred quantizations, best first.
 pub const QUANT_PRIORITY: &[&str] = &["Q4_0", "Q4_K_M", "Q8_0"];
@@ -48,7 +52,7 @@ pub fn infer_manifest_from_names(
 
     for n in file_names {
         let lname = n.to_lowercase();
-        if is_weight_gguf(&lname) {
+        if is_weight_gguf(&lname) && !hint.non_weights.contains(n) {
             let quant = extract_quant(n)
                 .or_else(|| hint.header_quants.get(n).cloned())
                 .unwrap_or_else(|| "DEFAULT".to_string());
@@ -76,22 +80,27 @@ pub fn infer_manifest_from_names(
     }
 
     if let Some(ref wanted) = hint.quant {
-        if !ggufs.is_empty() && !ggufs.contains_key(wanted) {
-            let mut available: Vec<&String> = ggufs.keys().collect();
-            available.sort();
-            return Err(Error::ManifestInferenceFailed(format!(
-                "requested quant {:?} not found; available: {:?}",
-                wanted, available
-            )));
+        if !ggufs.is_empty() {
+            let Some(key) = find_quant(&ggufs, wanted).cloned() else {
+                let mut available: Vec<&String> = ggufs.keys().collect();
+                available.sort();
+                return Err(Error::ManifestInferenceFailed(format!(
+                    "requested quant {:?} not found; available: {:?}",
+                    wanted, available
+                )));
+            };
+            ggufs.retain(|k, _| *k == key);
         }
-        ggufs.retain(|k, _| k == wanted);
     }
 
     // The first shard is the entrypoint and keeps only its own size, or total_size() double-counts.
+    // Only one shard set per quant is kept; a stray sibling set would be downloaded for nothing.
     let mut model_file: HashMap<String, ModelFileInfo> = HashMap::new();
     let mut shard_extras: Vec<&String> = Vec::new();
     for (quant, mut files) in ggufs {
         files.sort();
+        let group = shard_group(files[0]);
+        files.retain(|n| shard_group(n) == group);
         model_file.insert(quant, file_info(files[0], sizes));
         shard_extras.extend_from_slice(&files[1..]);
     }
@@ -301,9 +310,9 @@ pub(crate) fn untagged_gguf_names(file_names: &[String]) -> Vec<&String> {
         .collect()
 }
 
-/// Upper-cased quant tag; [`QUANT_PRIORITY`] wins when several match.
+/// Upper-cased quant tag; [`QUANT_PRIORITY`] wins when several match. An Unsloth
+/// Dynamic tag keeps its `UD-` prefix so `UD-Q4_K_M` and `Q4_K_M` stay distinct.
 pub(crate) fn extract_quant(name: &str) -> Option<String> {
-    // Anchor at token boundaries so `IQ4_XS` isn't scanned as `Q4_XS`.
     let upper = name.to_ascii_uppercase();
     let bytes = upper.as_bytes();
     let mut composite: Vec<String> = Vec::new();
@@ -313,42 +322,15 @@ pub(crate) fn extract_quant(name: &str) -> Option<String> {
             i += 1;
             continue;
         }
-        // Longer prefixes first so BF16/FP16 don't collapse to F16.
-        let mut matched = false;
-        for prefix in [b"MXFP" as &[u8], b"BF", b"FP", b"F", b"I"] {
-            if let Some(end) = scan_token(bytes, i, prefix) {
-                if let Ok(s) = std::str::from_utf8(&bytes[i..end]) {
-                    composite.push(s.to_string());
-                }
+        let dynamic = bytes[i..].starts_with(UD_PREFIX.as_bytes());
+        let start = if dynamic { i + UD_PREFIX.len() } else { i };
+        match scan_quant(bytes, start) {
+            Some(end) => {
+                let prefix = if dynamic { UD_PREFIX } else { "" };
+                composite.push(format!("{prefix}{}", &upper[start..end]));
                 i = end;
-                matched = true;
-                break;
             }
-        }
-        if matched {
-            continue;
-        }
-        // `IQ*` i-quants and `TQ*` ternary quants.
-        let mut j = i;
-        if (bytes[j] == b'I' || bytes[j] == b'T') && j + 1 < bytes.len() && bytes[j + 1] == b'Q' {
-            j += 1;
-        }
-        if !(j < bytes.len()
-            && bytes[j] == b'Q'
-            && j + 1 < bytes.len()
-            && bytes[j + 1].is_ascii_digit())
-        {
-            i += 1;
-            continue;
-        }
-        let start = i;
-        i = j + 2;
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
-            i += 1;
-        }
-        i = consume_short_suffix_segments(bytes, i);
-        if let Ok(s) = std::str::from_utf8(&bytes[start..i]) {
-            composite.push(s.to_string());
+            None => i += 1,
         }
     }
     if composite.is_empty() {
@@ -360,6 +342,47 @@ pub(crate) fn extract_quant(name: &str) -> Option<String> {
         }
     }
     Some(composite.remove(0))
+}
+
+/// End of the quant token starting at `i`; anchored at a token boundary by the caller,
+/// so `IQ4_XS` isn't scanned as `Q4_XS`.
+fn scan_quant(bytes: &[u8], i: usize) -> Option<usize> {
+    // Longer prefixes first so BF16/FP16 don't collapse to F16.
+    for prefix in [b"MXFP" as &[u8], b"BF", b"FP", b"F", b"I"] {
+        if let Some(end) = scan_token(bytes, i, prefix) {
+            return Some(end);
+        }
+    }
+    // `IQ*` i-quants and `TQ*` ternary quants.
+    let mut j = i;
+    if matches!(bytes.get(j), Some(b'I' | b'T')) && bytes.get(j + 1) == Some(&b'Q') {
+        j += 1;
+    }
+    if bytes.get(j) != Some(&b'Q') || !bytes.get(j + 1).is_some_and(u8::is_ascii_digit) {
+        return None;
+    }
+    let mut end = j + 2;
+    while end < bytes.len() && bytes[end].is_ascii_digit() {
+        end += 1;
+    }
+    Some(consume_short_suffix_segments(bytes, end))
+}
+
+/// The `<stem>` of a llama.cpp `<stem>-NNNNN-of-MMMMM.gguf` shard.
+pub(crate) fn shard_stem(name: &str) -> Option<&str> {
+    let lower = name.to_ascii_lowercase();
+    let (head, total) = lower.strip_suffix(".gguf")?.rsplit_once("-of-")?;
+    let (stem, index) = head.rsplit_once('-')?;
+    let is_count = |s: &str| s.len() == 5 && s.bytes().all(|b| b.is_ascii_digit());
+    if !is_count(index) || !is_count(total) {
+        return None;
+    }
+    Some(&name[..stem.len()])
+}
+
+/// Shards of one set share this; an unsharded file is its own group.
+fn shard_group(name: &str) -> &str {
+    shard_stem(name).unwrap_or(name)
 }
 
 fn scan_token(bytes: &[u8], start: usize, prefix: &[u8]) -> Option<usize> {
@@ -467,6 +490,17 @@ mod tests {
             ("dir/Q4_0.gguf", Some("Q4_0")),
             ("dir\\Q4_0.gguf", Some("Q4_0")),
             ("model-Q4_K_M_finetune.gguf", Some("Q4_K_M")),
+            ("model-UD-IQ4_XS.gguf", Some("UD-IQ4_XS")),
+            ("model-ud-q4_k_xl.gguf", Some("UD-Q4_K_XL")),
+            (
+                "UD-Q4_K_M/m-UD-Q4_K_M-00001-of-00002.gguf",
+                Some("UD-Q4_K_M"),
+            ),
+            ("Q4_K_M/m-Q4_K_M-00001-of-00002.gguf", Some("Q4_K_M")),
+            ("model-UD-MXFP4_MOE.gguf", Some("UD-MXFP4_MOE")),
+            ("model-UD.gguf", None),
+            ("model-UD-final.gguf", None),
+            ("modelUD-Q4_K_M.gguf", Some("Q4_K_M")),
             ("model-MXFP4.gguf", Some("MXFP4")),
             ("model-mxfp4.gguf", Some("MXFP4")),
             ("gpt-oss-20b-mxfp4-00001-of-00002.gguf", Some("MXFP4")),
@@ -561,7 +595,7 @@ mod tests {
                     ("MTP/mtp-gemma-4-E2B-it-Q4_0.gguf", 1),
                     ("mmproj-F32.gguf", 1),
                 ],
-                &["Q4_K_XL"],
+                &["UD-Q4_K_XL"],
             ),
         ];
         for (files, want) in cases {
@@ -614,6 +648,96 @@ mod tests {
     }
 
     #[test]
+    fn shard_stem_cases() {
+        for (name, want) in [
+            ("m-Q4_0-00001-of-00003.gguf", Some("m-Q4_0")),
+            (
+                "UD-Q4_K_M/M-UD-Q4_K_M-00002-of-00002.GGUF",
+                Some("UD-Q4_K_M/M-UD-Q4_K_M"),
+            ),
+            ("m-Q4_0.gguf", None),
+            ("m-1-of-3.gguf", None),
+            ("m-0001-of-0003.gguf", None),
+            ("m-00001-of-00003.bin", None),
+        ] {
+            assert_eq!(shard_stem(name), want, "{name}");
+        }
+    }
+
+    // Unsloth publishes one folder per quant and the first shard is metadata only.
+    fn unsloth_repo() -> Vec<(&'static str, i64)> {
+        vec![
+            ("Q4_K_M/M-Q4_K_M-00001-of-00002.gguf", 10),
+            ("Q4_K_M/M-Q4_K_M-00002-of-00002.gguf", 200),
+            ("UD-Q4_K_M/M-UD-Q4_K_M-00001-of-00002.gguf", 11),
+            ("UD-Q4_K_M/M-UD-Q4_K_M-00002-of-00002.gguf", 350),
+            ("UD-IQ4_XS/M-UD-IQ4_XS-00001-of-00002.gguf", 12),
+            ("UD-IQ4_XS/M-UD-IQ4_XS-00002-of-00002.gguf", 170),
+            ("README.md", 1),
+        ]
+    }
+
+    #[test]
+    fn ud_and_plain_quants_are_separate_keys() {
+        let m = infer(&unsloth_repo());
+        assert_eq!(quants(&m), ["Q4_K_M", "UD-IQ4_XS", "UD-Q4_K_M"]);
+        for (quant, total) in [("Q4_K_M", 210), ("UD-Q4_K_M", 361), ("UD-IQ4_XS", 182)] {
+            assert_eq!(m.quant_size(quant), total, "{quant}");
+        }
+        assert_eq!(m.total_size(), 210 + 361 + 182);
+    }
+
+    #[test]
+    fn quant_hint_resolves_ud_tags_and_bare_fallbacks() {
+        let pick = |quant: &str| {
+            let m = infer_with("Org/R", &unsloth_repo(), with_quant(quant)).unwrap();
+            assert_eq!(m.model_file.len(), 1, "{quant}");
+            let (key, entry) = m.model_file.iter().next().unwrap();
+            (key.clone(), entry.name.clone(), m.total_size())
+        };
+        let ud_xs = (
+            "UD-IQ4_XS",
+            "UD-IQ4_XS/M-UD-IQ4_XS-00001-of-00002.gguf",
+            182,
+        );
+        for quant in ["UD-IQ4_XS", "IQ4_XS"] {
+            let (k, n, t) = pick(quant);
+            assert_eq!((k.as_str(), n.as_str(), t), ud_xs, "{quant}");
+        }
+        let (k, n, t) = pick("UD-Q4_K_M");
+        assert_eq!(
+            (k.as_str(), n.as_str(), t),
+            (
+                "UD-Q4_K_M",
+                "UD-Q4_K_M/M-UD-Q4_K_M-00001-of-00002.gguf",
+                361
+            )
+        );
+        // An exact key beats the `UD-` form of the same tag.
+        let (k, n, t) = pick("Q4_K_M");
+        assert_eq!(
+            (k.as_str(), n.as_str(), t),
+            ("Q4_K_M", "Q4_K_M/M-Q4_K_M-00001-of-00002.gguf", 210)
+        );
+        let err = infer_with("Org/R", &unsloth_repo(), with_quant("UD-Q2_K")).unwrap_err();
+        assert!(err.to_string().contains("UD-IQ4_XS"), "{err}");
+    }
+
+    #[test]
+    fn only_one_shard_set_is_kept_per_quant() {
+        let m = infer(&[
+            ("a/M-Q4_0-00001-of-00002.gguf", 1),
+            ("a/M-Q4_0-00002-of-00002.gguf", 2),
+            ("b/M-Q4_0-00001-of-00002.gguf", 4),
+            ("b/M-Q4_0-00002-of-00002.gguf", 8),
+            ("M-Q4_0.gguf", 16),
+        ]);
+        assert_eq!(m.model_file["Q4_0"].name, "M-Q4_0.gguf");
+        assert!(m.extra_files.is_empty(), "{:?}", m.extra_files);
+        assert_eq!(m.total_size(), 16);
+    }
+
+    #[test]
     fn header_quant_names_untagged_files_only() {
         let header = |file: &str, q: &str| ManifestHint {
             header_quants: HashMap::from([(file.to_string(), q.to_string())]),
@@ -634,6 +758,29 @@ mod tests {
         )
         .unwrap();
         assert_eq!(quants(&m), ["Q4_0"]);
+    }
+
+    #[test]
+    fn non_weight_headers_keep_untagged_adapters_out_of_the_quants() {
+        let files = [
+            ("Model-Q4_0.gguf", 10),
+            ("lora/Model-LoRA.gguf", 1),
+            ("Model-imatrix.gguf", 2),
+        ];
+        let hint = ManifestHint {
+            non_weights: ["lora/Model-LoRA.gguf", "Model-imatrix.gguf"]
+                .map(String::from)
+                .into(),
+            ..Default::default()
+        };
+        let m = infer_with("Org/R", &files, hint.clone()).unwrap();
+        assert_eq!(quants(&m), ["Q4_0"]);
+        assert!(m.extra_files.is_empty(), "{:?}", m.extra_files);
+        assert_eq!(m.total_size(), 10);
+        assert_eq!(quants(&infer(&files)), ["DEFAULT", "Q4_0"]);
+
+        let err = infer_with("Org/R", &files[1..], hint).unwrap_err();
+        assert!(err.to_string().contains("no model files"), "{err}");
     }
 
     #[test]

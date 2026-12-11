@@ -2,6 +2,9 @@
 
 Command-line interface for running AI models locally on **Qualcomm** chipsets. Interfaces with the GenieX core runtime and supports two inference backends: **QAIRT** and **llama.cpp**.
 
+For FP16 HMX, W8A8 HMX, and FWHT flags on the llama.cpp backend, see the
+[Hexagon engine guide](../sdk/plugins/llama_cpp/README.md#geniex-cli-python-and-android).
+
 ### Logging
 
 `GENIEX_LOG` controls log output across the CLI, the C/C++ SDK, and all language bindings (Go, Python, Android):

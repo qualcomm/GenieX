@@ -130,6 +130,15 @@ pub mod gguf {
         out
     }
 
+    /// A v3 header of `general_type` (e.g. `adapter`) with no `general.file_type`.
+    pub fn head_typed(general_type: &str) -> Vec<u8> {
+        let mut out = header_prefix(1);
+        put_str(&mut out, "general.type");
+        out.extend_from_slice(&8u32.to_le_bytes());
+        put_str(&mut out, general_type);
+        out
+    }
+
     /// A v3 header whose `general.file_type` follows a `pad_bytes`-long name.
     pub fn head(ftype: u32, pad_bytes: usize) -> Vec<u8> {
         let mut out = header_prefix(2);

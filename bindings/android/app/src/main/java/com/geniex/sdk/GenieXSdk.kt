@@ -39,6 +39,13 @@ class GenieXSdk private constructor() {
 
     external fun getQairtRuntimePath(): String
 
+    /**
+     * Configure llama.cpp Hexagon engines before [init] registers the plugin.
+     * Use -1 to inherit, or 0=off, 1=HVX, 2=FP16 HMX, 3=W8A8 HMX for matmul
+     * and flash attention. FWHT accepts -1, 0, or 1.
+     */
+    external fun setLlamaCppHexagonConfig(mmSelect: Int, mmFwht: Int, faSelect: Int): Int
+
     // Idempotent across Activity recreation. Plugin registration is
     // safe to re-attempt (it logs and moves on); model-manager init is
     // not — the FFI rejects re-init — so we guard it here.
