@@ -991,12 +991,15 @@ void LlamaLlm::teardown_speculative() {
 
 int32_t LlamaLlm::setup_speculative(
     const geniex_ModelConfig& config, Device device, const char* device_id, common_params_speculative& spar) {
-    const bool needs_draft = std::any_of(spar.types.begin(), spar.types.end(), [](common_speculative_type t) {
-        return t == COMMON_SPECULATIVE_TYPE_DRAFT_MTP || t == COMMON_SPECULATIVE_TYPE_DRAFT_EAGLE3 ||
-               t == COMMON_SPECULATIVE_TYPE_DRAFT_SIMPLE || t == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH ||
-               t == COMMON_SPECULATIVE_TYPE_DRAFT_DSPARK || t == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2 ||
-               t == COMMON_SPECULATIVE_TYPE_DRAFT_LILICORR;
+    const bool block_draft = std::any_of(spar.types.begin(), spar.types.end(), [](common_speculative_type t) {
+        return t == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH || t == COMMON_SPECULATIVE_TYPE_DRAFT_DSPARK ||
+               t == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2 || t == COMMON_SPECULATIVE_TYPE_DRAFT_LILICORR;
     });
+    const bool needs_draft =
+        block_draft || std::any_of(spar.types.begin(), spar.types.end(), [](common_speculative_type t) {
+            return t == COMMON_SPECULATIVE_TYPE_DRAFT_MTP || t == COMMON_SPECULATIVE_TYPE_DRAFT_EAGLE3 ||
+                   t == COMMON_SPECULATIVE_TYPE_DRAFT_SIMPLE;
+        });
     const bool is_mtp =
         std::find(spar.types.begin(), spar.types.end(), COMMON_SPECULATIVE_TYPE_DRAFT_MTP) != spar.types.end();
 
@@ -1026,7 +1029,7 @@ int32_t LlamaLlm::setup_speculative(
 
         // Mirrors common_base_params_to_speculative: the draft context inherits
         // the target's params verbatim; only the MTP wiring, the disabled
-        // rollback and the single-output limits differ.
+        // rollback and the output limits differ.
         llama_context_params dcpar = build_context_params(config, /*n_ctx_default=*/4096, device);
         if (is_mtp) {
             dcpar.ctx_type = LLAMA_CONTEXT_TYPE_MTP;
@@ -1035,6 +1038,13 @@ int32_t LlamaLlm::setup_speculative(
         dcpar.n_rs_seq              = 0;
         dcpar.n_outputs_max         = dcpar.n_seq_max;
         dcpar.n_outputs_max_per_seq = 1;
+        // DFlash-family drafts decode the anchor and n_max masked positions in one pass (as llama.cpp's
+        // common_base_params_to_speculative sizes them).
+        if (block_draft) {
+            const uint32_t per_seq = std::max(1, spar.draft.n_max + 1);
+            dcpar.n_outputs_max    = dcpar.n_seq_max * per_seq;
+            if (spar.draft.backend_sampling) dcpar.n_outputs_max_per_seq = per_seq;
+        }
 
         this->draft_ctx = llama_init_from_model(this->draft_model, dcpar);
         if (!this->draft_ctx) {
