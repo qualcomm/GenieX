@@ -10,7 +10,7 @@ use serde::Deserialize;
 use url::Url;
 
 use crate::error::{Error, Result};
-use crate::manifest::gguf;
+use crate::manifest::gguf::{self, Header};
 use crate::manifest::infer::ManifestHint;
 use crate::transport::{fetch_capped, HttpTransport};
 
@@ -75,9 +75,11 @@ impl RepoFiles for HfSource {
         self.fetch_small(&self.file_url(name)?).await
     }
 
-    async fn header_quant(&self, name: &str, size: u64) -> Option<String> {
-        let url = self.file_url(name).ok()?;
-        gguf::probe_quant(self.transport.as_ref(), &url, self.token.as_deref(), size).await
+    async fn header(&self, name: &str, size: u64) -> Header {
+        let Ok(url) = self.file_url(name) else {
+            return Header::Unknown;
+        };
+        gguf::probe(self.transport.as_ref(), &url, self.token.as_deref(), size).await
     }
 }
 
@@ -218,6 +220,27 @@ mod tests {
             assert_eq!(plan.manifest.name, "org/Repo");
             assert!(plan.manifest.model_file.contains_key("Q8_0"));
         }
+    }
+
+    #[tokio::test]
+    async fn plan_skips_untagged_adapters_and_imatrix_by_header() {
+        let plan = plan_for(
+            "tests/WithAdapter",
+            &[
+                ("Model-Q4_0.gguf", &[0; 64]),
+                ("adapter.gguf", &gguf::head_typed("adapter")),
+                ("imatrix.gguf", &gguf::head_typed("imatrix")),
+                ("Model.gguf", &gguf::head_typed("model")),
+            ],
+        )
+        .await
+        .unwrap();
+        let mut quants: Vec<_> = plan.manifest.model_file.keys().cloned().collect();
+        quants.sort();
+        assert_eq!(quants, ["DEFAULT", "Q4_0"]);
+        let mut files: Vec<_> = plan.files.iter().map(|f| f.name.as_str()).collect();
+        files.sort();
+        assert_eq!(files, ["Model-Q4_0.gguf", "Model.gguf"]);
     }
 
     #[tokio::test]

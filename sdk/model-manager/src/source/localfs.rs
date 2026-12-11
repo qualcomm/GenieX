@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use url::Url;
 
 use crate::error::{Error, Result};
-use crate::manifest::gguf;
+use crate::manifest::gguf::{self, Header};
 use crate::manifest::infer::ManifestHint;
 use crate::manifest::ModelType;
 use crate::transport::{HttpTransport, LocalFileTransport};
@@ -141,8 +141,8 @@ impl RepoFiles for LocalFsSource {
         Ok(fs::read(self.source_dir.join(name))?)
     }
 
-    async fn header_quant(&self, name: &str, _size: u64) -> Option<String> {
-        gguf::quant_from_file(&self.source_dir.join(name))
+    async fn header(&self, name: &str, _size: u64) -> Header {
+        gguf::probe_file(&self.source_dir.join(name))
     }
 }
 

@@ -35,10 +35,10 @@ fn model_query_from_plan(model_name: String, plan: Plan) -> ModelQuery {
     let mut candidates: Vec<QuantCandidate> = plan
         .manifest
         .model_file
-        .iter()
-        .map(|(quant, fi)| QuantCandidate {
+        .keys()
+        .map(|quant| QuantCandidate {
             quant: quant.clone(),
-            size: fi.size,
+            size: plan.manifest.quant_size(quant),
         })
         .collect();
     // Rank only: a remote listing's size, not the tag, breaks ties here.
@@ -63,6 +63,37 @@ mod tests {
     use super::*;
     use crate::source::Plan;
     use crate::test_support::{file_info, manifest};
+
+    #[test]
+    fn candidate_size_sums_every_shard_of_the_quant() {
+        let mut m = manifest(
+            "Org/Repo",
+            [
+                (
+                    "Q4_K_M",
+                    file_info("Q4_K_M/m-Q4_K_M-00001-of-00002.gguf", 10),
+                ),
+                ("Q8_0", file_info("m-Q8_0.gguf", 7)),
+            ],
+        );
+        m.extra_files = vec![
+            file_info("Q4_K_M/m-Q4_K_M-00002-of-00002.gguf", 500),
+            file_info("Q8_0/m-Q8_0-00002-of-00002.gguf", 9_000),
+        ];
+        let q = model_query_from_plan(
+            "Org/Repo".to_string(),
+            Plan {
+                manifest: m,
+                files: Vec::new(),
+            },
+        );
+        let sizes: Vec<_> = q
+            .candidates
+            .iter()
+            .map(|c| (c.quant.as_str(), c.size))
+            .collect();
+        assert_eq!(sizes, [("Q4_K_M", 510), ("Q8_0", 7)]);
+    }
 
     fn candidates(quants: &[(&str, i64)]) -> Vec<String> {
         let plan = Plan {

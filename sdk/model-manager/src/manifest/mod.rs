@@ -7,6 +7,15 @@ pub mod infer;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 
+/// The key for `wanted`: exact, else its `UD-` form, so a bare tag still finds an
+/// Unsloth Dynamic quant (and manifests written before `UD-` was kept keep working).
+pub(crate) fn find_quant<'a, V>(map: &'a HashMap<String, V>, wanted: &str) -> Option<&'a String> {
+    let key = map
+        .get_key_value(wanted)
+        .or_else(|| map.get_key_value(&format!("{}{wanted}", infer::UD_PREFIX)))?;
+    Some(key.0)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ModelType {
     #[serde(rename = "llm")]
@@ -80,9 +89,29 @@ impl ModelManifest {
         self.downloaded_files().map(|f| f.size).sum()
     }
 
+    /// Bytes behind one quant: its entrypoint plus the sibling shards in `extra_files`.
+    pub fn quant_size(&self, quant: &str) -> i64 {
+        let Some(entry) = self.model_file.get(quant) else {
+            return 0;
+        };
+        let Some(stem) = infer::shard_stem(&entry.name) else {
+            return entry.size;
+        };
+        let siblings = self
+            .extra_files
+            .iter()
+            .filter(|f| infer::shard_stem(&f.name) == Some(stem))
+            .map(|f| f.size);
+        entry.size + siblings.sum::<i64>()
+    }
+
     /// Fold in what an earlier pull of the same model left on disk.
     pub(crate) fn merge_existing(&mut self, existing: ModelManifest) {
         for (quant, info) in existing.model_file {
+            // The same file under a pre-`UD-` key would be counted twice.
+            if self.model_file.values().any(|f| f.name == info.name) {
+                continue;
+            }
             self.model_file.entry(quant).or_insert(info);
         }
         let known: std::collections::HashSet<String> =
@@ -99,5 +128,27 @@ impl ModelManifest {
         if self.tokenizer_file.name.is_empty() {
             self.tokenizer_file = existing.tokenizer_file;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::test_support::{file_info, manifest};
+
+    #[test]
+    fn merge_existing_keeps_one_entry_per_file_across_the_ud_rename() {
+        let mut fresh = manifest("Org/R", [("UD-Q4_K_XL", file_info("m-UD-Q4_K_XL.gguf", 5))]);
+        let old = manifest(
+            "Org/R",
+            [
+                ("Q4_K_XL", file_info("m-UD-Q4_K_XL.gguf", 5)),
+                ("Q8_0", file_info("m-Q8_0.gguf", 9)),
+            ],
+        );
+        fresh.merge_existing(old);
+        let mut keys: Vec<_> = fresh.model_file.keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(keys, ["Q8_0", "UD-Q4_K_XL"]);
+        assert_eq!(fresh.total_size(), 14);
     }
 }

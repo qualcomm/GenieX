@@ -60,6 +60,16 @@ import Feedback from "/snippets/page-feedback.mdx";
   </Accordion>
 </AccordionGroup>
 
+## **Windows**
+
+<AccordionGroup>
+  <Accordion title="NPU 或 GPU 后端初始化失败（`GGML_ASSERT(device)`，backend aborted）">
+    通常是 Hexagon NPU 或 Adreno GPU 驱动过旧——驱动版本落后于当前 GenieX 版本时，后端可能无法打开设备会话。将两个驱动都更新到最新版本并重启：参见 [CLI 安装 → 更新 NPU 与 GPU 驱动](/cn/run/cli/install#更新-npu-与-gpu-驱动)。
+
+    更新前可先用 `--log info`（参见[日志](/cn/run/cli/reference#日志)）确认具体是哪个后端初始化失败。
+  </Accordion>
+</AccordionGroup>
+
 ## **Linux**
 
 <AccordionGroup>

@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Qualcomm Technologies, Inc. and/or its subsidiaries.
 // SPDX-License-Identifier: BSD-3-Clause
 
-//! Read `general.file_type` out of a GGUF header when the filename carries no
-//! quant tag. The key sits behind the tokenizer arrays — 2-7 MB into real
-//! models — so the header is walked in appending ranged reads and abandoned at
-//! [`MAX_PROBE_BYTES`].
+//! Read `general.file_type` and `general.type` out of a GGUF header when the
+//! filename carries no quant tag. `file_type` sits behind the tokenizer arrays —
+//! 2-7 MB into real models — so the header is walked in appending ranged reads
+//! and abandoned at [`MAX_PROBE_BYTES`].
 
 use std::path::Path;
 
@@ -18,6 +18,9 @@ const MAX_ARRAY_DEPTH: u32 = 4;
 
 const MAGIC: &[u8] = b"GGUF";
 const KEY_FILE_TYPE: &[u8] = b"general.file_type";
+const KEY_TYPE: &[u8] = b"general.type";
+/// `general.type` of a loadable model; LoRA adapters say `adapter`, calibration data `imatrix`.
+const TYPE_MODEL: &[u8] = b"model";
 
 const TY_UINT8: u32 = 0;
 const TY_INT8: u32 = 1;
@@ -33,46 +36,65 @@ const TY_UINT64: u32 = 10;
 const TY_INT64: u32 = 11;
 const TY_FLOAT64: u32 = 12;
 
-pub(crate) async fn probe_quant(
+/// What a header says about a file whose name carries no quant tag.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Header {
+    Quant(String),
+    /// A LoRA adapter, imatrix or other GGUF that is not a loadable model.
+    NotWeight,
+    Unknown,
+}
+
+impl From<Scan> for Header {
+    fn from(scan: Scan) -> Self {
+        match scan {
+            Scan::Found(q) => Header::Quant(q.to_string()),
+            Scan::NotWeight => Header::NotWeight,
+            Scan::Absent | Scan::NeedMore => Header::Unknown,
+        }
+    }
+}
+
+pub(crate) async fn probe(
     transport: &dyn HttpTransport,
     url: &Url,
     auth: Option<&str>,
     file_size: u64,
-) -> Option<String> {
+) -> Header {
     let cap = MAX_PROBE_BYTES.min(file_size);
     let mut buf: Vec<u8> = Vec::new();
     while (buf.len() as u64) < cap {
         let have = buf.len() as u64;
         let want = cap.min(have + CHUNK_BYTES) - have;
-        transport
+        if transport
             .get_range(url, auth, have, want, &mut buf)
             .await
-            .ok()?;
+            .is_err()
+        {
+            return Header::Unknown;
+        }
         match scan(&buf) {
-            Scan::Found(q) => return Some(q.to_string()),
-            Scan::Absent => return None,
             Scan::NeedMore => continue,
+            done => return done.into(),
         }
     }
-    None
+    Header::Unknown
 }
 
-pub(crate) fn quant_from_file(path: &Path) -> Option<String> {
+pub(crate) fn probe_file(path: &Path) -> Header {
     use std::io::Read;
     let mut buf = Vec::new();
-    std::fs::File::open(path)
-        .ok()?
-        .take(MAX_PROBE_BYTES)
-        .read_to_end(&mut buf)
-        .ok()?;
-    match scan(&buf) {
-        Scan::Found(q) => Some(q.to_string()),
-        _ => None,
+    let read =
+        std::fs::File::open(path).and_then(|f| f.take(MAX_PROBE_BYTES).read_to_end(&mut buf));
+    match read {
+        Ok(_) => scan(&buf).into(),
+        Err(_) => Header::Unknown,
     }
 }
 
 enum Scan {
     Found(&'static str),
+    NotWeight,
     Absent,
     NeedMore,
 }
@@ -98,18 +120,28 @@ fn walk_kv(buf: &[u8]) -> Option<Scan> {
     let _tensor_count = r.varlen()?;
     let kv_count = r.varlen()?;
 
+    let mut not_weight = false;
     for _ in 0..kv_count {
         let key = r.str_bytes()?;
         let ty = r.u32()?;
-        if key == KEY_FILE_TYPE && ty == TY_UINT32 {
-            return Some(match ftype_name(r.u32()?) {
+        if key == KEY_TYPE && ty == TY_STRING {
+            not_weight = r.str_bytes()? != TYPE_MODEL;
+        } else if key == KEY_FILE_TYPE && ty == TY_UINT32 {
+            let ftype = r.u32()?;
+            return Some(match ftype_name(ftype) {
+                _ if not_weight => Scan::NotWeight,
                 Some(q) => Scan::Found(q),
                 None => Scan::Absent,
             });
+        } else {
+            r.skip_value(ty, 0)?;
         }
-        r.skip_value(ty, 0)?;
     }
-    Some(Scan::Absent)
+    Some(if not_weight {
+        Scan::NotWeight
+    } else {
+        Scan::Absent
+    })
 }
 
 struct Reader<'a> {
@@ -229,7 +261,7 @@ fn ftype_name(v: u32) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::gguf::{head, header_prefix};
+    use crate::test_support::gguf::{head, head_typed, header_prefix};
 
     fn found(buf: &[u8]) -> Option<&'static str> {
         match scan(buf) {
@@ -290,6 +322,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn general_type_other_than_model_is_not_a_weight() {
+        for ty in ["adapter", "imatrix"] {
+            assert!(matches!(scan(&head_typed(ty)), Scan::NotWeight), "{ty}");
+        }
+        assert!(matches!(scan(&head_typed("model")), Scan::Absent));
+
+        // An adapter that also carries a file_type still isn't a model.
+        let mut out = header_prefix(2);
+        for (key, ty, val) in [
+            ("general.type", TY_STRING, "adapter"),
+            ("general.file_type", TY_UINT32, ""),
+        ] {
+            out.extend_from_slice(&(key.len() as u64).to_le_bytes());
+            out.extend_from_slice(key.as_bytes());
+            out.extend_from_slice(&ty.to_le_bytes());
+            if ty == TY_STRING {
+                out.extend_from_slice(&(val.len() as u64).to_le_bytes());
+                out.extend_from_slice(val.as_bytes());
+            } else {
+                out.extend_from_slice(&1u32.to_le_bytes());
+            }
+        }
+        assert!(matches!(scan(&out), Scan::NotWeight));
+    }
+
     #[tokio::test]
     #[ignore = "hits huggingface.co"]
     async fn live_probe_reads_real_headers() {
@@ -319,8 +377,8 @@ mod tests {
         ] {
             let url = Url::parse(&format!("{BASE}/{path}")).unwrap();
             assert_eq!(
-                probe_quant(&t, &url, None, size).await.as_deref(),
-                Some(want),
+                probe(&t, &url, None, size).await,
+                Header::Quant(want.to_string()),
                 "{path}"
             );
         }

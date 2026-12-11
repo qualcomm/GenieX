@@ -205,6 +205,9 @@ static void fill_model_config(geniex_ModelConfig* c, const options_t* o, int32_t
     c->spec_n_max       = o->draft_tokens;
     c->spec_n_min       = o->draft_min;
     c->spec_p_min       = o->draft_p_min;
+    c->load_mode        = o->load_mode; /* may be NULL */
+    c->lazy_mode        = o->lazy_mode; /* may be NULL */
+    c->no_repack        = o->no_repack;
     if (!geniex_power_mode_from_alias(o->power_mode, &c->power_mode)) {
         fprintf(stderr, "ERROR: invalid --power-mode '%s'\n", o->power_mode);
         exit(1);

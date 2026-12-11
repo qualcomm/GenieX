@@ -24,40 +24,45 @@ enum class Device { CPU, GPU, NPU };
 
 std::optional<std::vector<ggml_backend_dev_t>> resolve_devices(const char* device_id);
 
+// True on IQ9 (QCS9075).
+bool iq9_host();
+
+// True on SM8650 (Snapdragon 8 Gen 3).
+bool sm8650_host();
+
 // Default GGML_HEXAGON_DEVICES on Linux (non-Android) hosts. Dual-NPU targets get two devices that each row-split
-// across both NPUs; IQ9 (QCS9075) additionally exposes single sessions for select_iq9_npu_devices.
+// across both NPUs; IQ9 (QCS9075) additionally exposes the layer-split devices for select_iq9_npu_devices.
 const char* linux_hexagon_devices();
 
 // True when GGML_HEXAGON_DEVICES is the IQ9 default layout from linux_hexagon_devices().
 bool iq9_hexagon_layout();
 
 // Defaults that go with an IQ9 layer split. tensor_split is empty (even split) or llama_max_devices() long, and must
-// outlive the load since mpar.tensor_split points into it. n_ubatch is 0 when no split was picked. no_host is set for
-// models with per-layer embeddings (Gemma4-E2B/E4B), too large for the first session's HTP host buffer.
+// outlive the load since mpar.tensor_split points into it. no_host is set for models with per-layer embeddings
+// (Gemma4-E2B/E4B), too large for the first session's HTP host buffer.
 struct Iq9NpuLayout {
-    uint32_t           n_ubatch = 0;
-    bool               no_host  = false;
+    bool               no_host = false;
     std::vector<float> tensor_split;
 };
 
 // IQ9: an HTP session maps only ~1 GiB, so a >= 2 GiB model on the default HTP0 fails to load. When the caller asked
 // for plain `npu` (selection is just HTP0) and the IQ9 default layout is in effect, replace the selection with a
-// layer split over the single sessions sized to the model file, and return the ubatch / tensor split that go with
-// it. Leaves explicit device lists alone.
+// layer split sized to the model file, and return the tensor split / host-buffer setting that go with it. Leaves
+// explicit device lists alone.
 Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, const char* model_path);
 
-// Raise cpar.n_ubatch to the layout's, unless the caller set n_ubatch, capped so the last session's logits rows still
-// map. Call after the model is loaded (needs its vocab size).
-void apply_iq9_npu_ubatch(
-    const Iq9NpuLayout& layout, const geniex_ModelConfig& config, const llama_model* model, llama_context_params& cpar);
+// SM8650: one HTP session cannot map a model with per-layer embeddings (Gemma4-E2B/E4B, 1.5-2.2 GiB) in its host
+// buffer, so those tensors stay on the CPU (mpar.no_host).
+bool sm8650_no_host(const char* model_path);
 
 class Threadpools;
 
 // warmup_context(), retrying at a smaller ubatch. HTP buffers are mapped on first use, so a compute buffer that does
-// not fit next to the weights only fails here (e.g. Gemma4-26B on X2 Elite at 1024). On NPU with n_ubatch unset,
-// recreate ctx at half the ubatch (down to 128) and retry; otherwise rethrow. Returns the warmed-up ctx (possibly a
-// new one), or nullptr if recreating it failed.
-llama_context* warmup_with_ubatch_fallback(llama_model* model, llama_context* ctx, llama_context_params& cpar,
+// not fit next to the weights only fails here (e.g. Gemma4-26B on X2 Elite at 1024). On NPU with n_ubatch unset, warm
+// up with a full ubatch of tokens, and on failure recreate ctx at half the ubatch (down to 128) and retry; otherwise
+// rethrow. ctx is replaced in place, so it stays the live context even when this throws; false if recreating it failed
+// (ctx is then nullptr).
+bool warmup_with_ubatch_fallback(llama_model* model, llama_context*& ctx, llama_context_params& cpar,
     const geniex_ModelConfig& config, Device device, const Threadpools& pools);
 
 // Set mpar.devices from a resolve_devices() result. selection may be filled in place and must outlive the load,
@@ -92,8 +97,9 @@ Device classify_device(const char* device_id, int n_gpu_layers);
 // n_threads / n_threads_batch to common_cpu_get_num_math() — matching upstream
 // llama-bench/llama-cli — except that Windows NPU caps decode n_threads at 4.
 // Callers may still override via ModelConfig's n_threads/n_threads_batch.
-// build_model_params only reads n_gpu_layers. Device selection and tensor-buffer
-// overrides stay at the call site.
+// build_model_params reads n_gpu_layers and the GGUF loading options, returning
+// nullopt for an unrecognized load_mode / lazy_mode. Device selection and
+// tensor-buffer overrides stay at the call site.
 //
 // spec is the parsed speculative config (nullptr when disabled, and always
 // nullptr for the draft context itself): a target context that drafts needs
@@ -107,7 +113,7 @@ Device classify_device(const char* device_id, int n_gpu_layers);
 // generation and decision paths that only read the last row.
 enum class OutputReservation { Batch, LastPerSequence };
 
-llama_model_params   build_model_params(const geniex_ModelConfig& config, Device device);
+std::optional<llama_model_params> build_model_params(const geniex_ModelConfig& config, Device device);
 llama_context_params build_context_params(const geniex_ModelConfig& config, int32_t n_ctx_default, Device device,
     const common_params_speculative* spec = nullptr, OutputReservation output_reservation = OutputReservation::Batch);
 
@@ -123,8 +129,9 @@ common_params_sampling build_sampling_params(const geniex_SamplerConfig* cfg);
 bool copy_chat_template_grammar(const common_params_sampling& sampling, geniex_ChatTemplateGrammar* output);
 void free_chat_template_grammar(geniex_ChatTemplateGrammar* grammar);
 
-// Like common_init_from_model: one empty decode maps lazily-mapped backend buffers at load, not in the first request.
-void warmup_context(const llama_model* model, llama_context* ctx);
+// Like common_init_from_model: one throwaway decode maps lazily-mapped backend buffers at load, not in the first
+// request. Decodes at least n_tokens_min tokens (clamped to n_batch and n_ctx), since some buffers scale with it.
+void warmup_context(const llama_model* model, llama_context* ctx, uint32_t n_tokens_min = 0);
 
 // Copy the FFI tool-calling fields of a chat message onto a common_chat_msg.
 // Templates need tool_calls structurally, not as assistant text: most render a

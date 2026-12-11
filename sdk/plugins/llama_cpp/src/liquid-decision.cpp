@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 
 #include "chat.h"
@@ -312,11 +313,8 @@ std::vector<float> liquid_probabilities(const DecisionPrepared& prepared, const 
         if (std::isnan(logits[i]) || logits[i] == INFINITY) throw std::invalid_argument("invalid Liquid score");
     }
     const double peak = *std::max_element(logits.begin(), logits.end());
-    double       sum  = 0;
-    for (auto& value : logits) {
-        value = std::exp((value - peak) / prepared.temperature);
-        sum += value;
-    }
+    for (auto& value : logits) value = std::exp((value - peak) / prepared.temperature);
+    const double sum = std::accumulate(logits.begin(), logits.end(), 0.0);
     if (!std::isfinite(sum) || sum <= 0) throw std::invalid_argument("invalid Liquid probability sum");
     std::vector<float> probabilities(scores.size());
     for (size_t i = 0; i < scores.size(); ++i)

@@ -49,10 +49,13 @@ void apply_hexagon_config() {
     if (geniex_get_llama_cpp_hexagon_config(&config) != GENIEX_SUCCESS) {
         throw std::runtime_error("failed to read llama.cpp Hexagon configuration");
     }
-    // Keep FP16 HMX as the SDK default; INT8 HMX is an explicit accuracy/performance choice.
-    set_hexagon_option("GGML_HEXAGON_MM_SELECT", config.mm_select, 2);
-    set_hexagon_option("GGML_HEXAGON_MM_FWHT", config.mm_fwht);
-    set_hexagon_option("GGML_HEXAGON_FA_SELECT", config.fa_select, 2);
+    // Matmul defaults to W8A8 INT HMX (as upstream does); pass mm_select=2 or GGML_HEXAGON_MM_SELECT=2 for FP16 HMX.
+    // FWHT is pinned off (upstream's current default) so W8A8 stays plain 2K-group INT HMX. Flash attention stays
+    // with upstream's default, including its FP16 fallback on v73 multi-session setups (IQ9), which an explicit
+    // FA_SELECT here would bypass.
+    set_hexagon_option("GGML_HEXAGON_MM_SELECT", config.mm_select, 3);
+    set_hexagon_option("GGML_HEXAGON_MM_FWHT", config.mm_fwht, 0);
+    set_hexagon_option("GGML_HEXAGON_FA_SELECT", config.fa_select);
 }
 
 void ggml_to_geniex_log(ggml_log_level l, const char* t, void*) {
@@ -117,7 +120,9 @@ class LlamaPlugin : public Plugin {
             // Format is <dyn>,<static>,<total> (llama.cpp 9c2e0e491); a single value only caps the
             // dynamic (compute) buffers and leaves weights/KV at 1 GiB, so set both.
             // See qcom-ai-hub/geniex#1683.
-            setenv("GGML_HEXAGON_MBUF", "64,64", 1);
+            // IQ9 takes 128 MiB compute chunks: with 64 the compute buffer of Qwen3.5-4B on both NPUs at n_ubatch
+            // 1024 grows from 158 to 204 MiB and no longer fits next to the weights.
+            setenv("GGML_HEXAGON_MBUF", geniex::iq9_host() ? "128,64" : "64,64", 1);
 #endif
         }
 

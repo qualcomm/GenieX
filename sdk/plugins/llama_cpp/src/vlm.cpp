@@ -63,7 +63,9 @@ int32_t LlamaVlm::create(const geniex_VlmCreateInput* input) {
         htp::reacquire_before_load();
     }
 
-    llama_model_params mpar      = build_model_params(config, device);
+    auto built = build_model_params(config, device);
+    if (!built) return GENIEX_ERROR_COMMON_INVALID_INPUT;
+    llama_model_params mpar      = *built;
     auto               selection = resolve_devices(input->device_id);
     if (!selection) {
         return GENIEX_ERROR_COMMON_INVALID_INPUT;
@@ -71,7 +73,7 @@ int32_t LlamaVlm::create(const geniex_VlmCreateInput* input) {
     // Same lifetime as selection: mpar.tensor_split points into it.
     const Iq9NpuLayout iq9 = select_iq9_npu_devices(*selection, input->model_path);
     if (!iq9.tensor_split.empty()) mpar.tensor_split = iq9.tensor_split.data();
-    if (iq9.no_host) mpar.no_host = true;
+    if (iq9.no_host || (device == Device::NPU && sm8650_no_host(input->model_path))) mpar.no_host = true;
 
     // Pick the mmproj device from the caller's explicit selection, before apply_device_selection fills in defaults.
     const bool explicit_selection = !selection->empty();
@@ -106,7 +108,6 @@ int32_t LlamaVlm::create(const geniex_VlmCreateInput* input) {
     const int32_t        n_ctx_default = device == Device::NPU ? 4096 : 16384;
     llama_context_params cpar =
         build_context_params(config, n_ctx_default, device, nullptr, OutputReservation::LastPerSequence);
-    apply_iq9_npu_ubatch(iq9, config, this->model, cpar);
     // Preserve accelerator microbatch safety limits as in the LLM path.
     configure_decision_context(this->model, cpar, config.n_batch <= 0, config.n_ubatch <= 0 && device == Device::CPU);
     this->ctx = llama_init_from_model(this->model, cpar);
@@ -123,8 +124,7 @@ int32_t LlamaVlm::create(const geniex_VlmCreateInput* input) {
         return tp_ret;
     }
 
-    this->ctx = warmup_with_ubatch_fallback(this->model, this->ctx, cpar, config, device, this->pools_);
-    if (!this->ctx) {
+    if (!warmup_with_ubatch_fallback(this->model, this->ctx, cpar, config, device, this->pools_)) {
         llama_model_free(this->model);
         this->model = nullptr;
         return GENIEX_ERROR_COMMON_MODEL_LOAD;
