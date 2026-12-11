@@ -11,8 +11,8 @@ For FP16 HMX, W8A8 HMX, and FWHT flags on the llama.cpp backend, see the
 
 | Value   | Emits                                    |
 |---------|------------------------------------------|
-| `none`  | nothing (**CLI default**)                |
-| `error` | errors only                              |
+| `none`  | nothing                                  |
+| `error` | errors only (**CLI default**)            |
 | `warn`  | warnings + errors                        |
 | `info`  | info + warnings + errors                 |
 | `debug` | debug + info + warnings + errors         |
@@ -31,9 +31,7 @@ geniex --log debug list
 
 `NO_COLOR=1` disables ANSI colors.
 
-This also governs the `qairt` backend's own QNN logging: at `none` (the
-default), QNN emits nothing extra; any other level asks QNN for full
-verbosity and lets the same threshold decide what's shown.
+The same log level controls which QNN messages the CLI shows for the `qairt` backend.
 
 ### Sliding window (qairt only)
 

@@ -9,6 +9,25 @@ import (
 	"testing"
 )
 
+func TestGetLogLevel(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  string
+		want string
+	}{
+		{"default", "", "error"},
+		{"disable logging", "none", "none"},
+		{"verbose logging", "debug", "debug"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GENIEX_LOG", tc.env)
+			if got := Get().Log; got != tc.want {
+				t.Errorf("Get().Log = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestResolveHFToken_GenieXPreferredOverHFToken(t *testing.T) {
 	t.Setenv("HF_TOKEN", "hf_token")
 

@@ -11,6 +11,8 @@ import (
 	"github.com/spf13/viper"
 )
 
+const DefaultLogLevel = "error"
+
 type Config struct {
 	// Global settings
 	DataDir string
@@ -51,7 +53,7 @@ type Config struct {
 func init() {
 	// ENV only param need to set default here
 	viper.SetDefault("hftoken", "") // Default empty token
-	viper.SetDefault("log", "none") // Default log level
+	viper.SetDefault("log", DefaultLogLevel)
 
 	viper.SetDefault("think", true) // Default chat thinking mode, overridden by serve --think
 
