@@ -17,14 +17,13 @@ int32_t geniex_vlm_create(const geniex_VlmCreateInput* input, geniex_VLM** out_h
     GENIEX_LOG_TRACE("{}", input);
 
     try {
-        auto backend = geniex::Registry::instance().get<geniex::IVlm>(input->plugin_id);
+        // Owned until create() succeeds, so a create() that throws frees what it loaded, as an error return does.
+        std::unique_ptr<geniex::IVlm> backend(geniex::Registry::instance().get<geniex::IVlm>(input->plugin_id));
         if (!backend) return GENIEX_ERROR_COMMON_NOT_SUPPORTED;
 
         int32_t result = backend->create(input);
-        if (result != GENIEX_SUCCESS) {
-            delete backend;
-        } else {
-            *out_handle = reinterpret_cast<geniex_VLM*>(backend);
+        if (result == GENIEX_SUCCESS) {
+            *out_handle = reinterpret_cast<geniex_VLM*>(backend.release());
         }
         return result;
     } catch (const PluginNotFoundException& e) {
