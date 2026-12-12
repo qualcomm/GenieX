@@ -147,21 +147,11 @@ func (d *HTTPDownloader) DownloadChunk(ctx context.Context, reqURL string, offse
 			return fmt.Errorf("unexpected status code: %d", resp.StatusCode())
 		}
 
-		body := resp.Body()
-		// A 200 means the server ignored Range and sent the whole file.
-		// Keep only the requested slice so the caller's offset stays correct.
 		if resp.StatusCode() == fasthttp.StatusOK && (offset > 0 || limit > 0) {
-			if offset > int64(len(body)) {
-				return fmt.Errorf("server ignored Range and returned %d bytes, offset %d is past the end", len(body), offset)
-			}
-			end := int64(len(body))
-			if limit > 0 && offset+limit < end {
-				end = offset + limit
-			}
-			body = body[offset:end]
+			return fmt.Errorf("server ignored Range: got 200 instead of 206")
 		}
 
-		_, err := writer.Write(body)
+		_, err := writer.Write(resp.Body())
 		if err != nil {
 			return err
 		}
