@@ -224,6 +224,7 @@ func keepAliveGet[T any](name string, param types.ModelParam, session utils.Sess
 	cfg := config.Get()
 	// param already carries the resolved NCtx/NGpuLayers/DeviceID; no further
 	// resolution needed here.
+	defer watchLoad(name, param, 30*time.Second)()
 	var t keepable
 	var e error
 	switch reflect.TypeFor[T]() {
@@ -284,6 +285,37 @@ func keepAliveGet[T any](name string, param types.ModelParam, session utils.Sess
 	keepAlive.setState(StateActive)
 
 	return t, true, nil
+}
+
+// watchLoad logs while a model load is still running. A native load cannot be
+// cancelled, so a hung one otherwise shows only as a silent "loading" status
+// while every other request waits behind it. Call the returned func when the
+// load returns.
+func watchLoad(name string, param types.ModelParam, interval time.Duration) (stop func()) {
+	start := time.Now()
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				slog.Warn("model load still running",
+					"model", name,
+					"device", param.DeviceID,
+					"nctx", param.NCtx,
+					"elapsed", time.Since(start).Round(time.Second))
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-stopped
+	}
 }
 
 // stop ends the sweep goroutine and frees the model here, not in the
