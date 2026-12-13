@@ -233,3 +233,36 @@ func TestDownloadChunk_CancelDuringRetryWait(t *testing.T) {
 		t.Errorf("returned after %v, want shortly after cancel", elapsed)
 	}
 }
+
+func TestDownloadChunk_ServerIgnoresRange(t *testing.T) {
+	const full = "0123456789"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(full))
+	}))
+	defer srv.Close()
+
+	cases := []struct {
+		name          string
+		offset, limit int64
+		want          string
+		wantErr       bool
+	}{
+		{"whole file", 0, 0, full, false},
+		{"first chunk", 0, 5, "", true},
+		{"middle chunk", 3, 4, "", true},
+		{"open ended from offset", 6, 0, "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			err := NewDownloader().DownloadChunk(t.Context(), srv.URL, c.offset, c.limit, &buf)
+			if (err != nil) != c.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, c.wantErr)
+			}
+			if buf.String() != c.want {
+				t.Errorf("chunk = %q, want %q", buf.String(), c.want)
+			}
+		})
+	}
+}

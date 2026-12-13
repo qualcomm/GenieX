@@ -151,6 +151,10 @@ func (d *HTTPDownloader) DownloadChunk(ctx context.Context, reqURL string, offse
 			return fmt.Errorf("unexpected status code: %d", resp.StatusCode())
 		}
 
+		if resp.StatusCode() == fasthttp.StatusOK && (offset > 0 || limit > 0) {
+			return fmt.Errorf("server ignored Range: got 200 instead of 206")
+		}
+
 		_, err := writer.Write(resp.Body())
 		if err != nil {
 			return err
