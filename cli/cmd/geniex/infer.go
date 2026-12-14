@@ -664,7 +664,6 @@ func inferVLM(paths *geniex_sdk.ModelPaths, resolvedPowerMode geniex_sdk.PowerMo
 	spin.Stop()
 
 	if err != nil {
-		slog.Error("failed to create VLM", "error", err)
 		return err
 	}
 	defer p.Destroy()

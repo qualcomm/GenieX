@@ -51,7 +51,7 @@ type Config struct {
 func init() {
 	// ENV only param need to set default here
 	viper.SetDefault("hftoken", "") // Default empty token
-	viper.SetDefault("log", "none") // Default log level
+	viper.SetDefault("log", "error")
 
 	viper.SetDefault("think", true) // Default chat thinking mode, overridden by serve --think
 

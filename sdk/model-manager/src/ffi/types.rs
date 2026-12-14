@@ -92,7 +92,7 @@ pub fn report(e: &Error) -> i32 {
 }
 
 pub fn report_msg(msg: &str, code: i32) -> i32 {
-    logging::error(msg);
+    logging::debug(msg);
     set_last_error(msg);
     code
 }
