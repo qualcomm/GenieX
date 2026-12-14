@@ -138,7 +138,7 @@ var errorHints = []struct {
 	level    slog.Level
 }{
 	{geniex_sdk.ErrCommonParamNotSupported, hintParamNotSupported, slog.LevelWarn},
-	{geniex_sdk.ErrCommonNotSupport, hintNotSupport, slog.LevelWarn},
+	{geniex_sdk.ErrCommonNotSupport, hintNotSupport, slog.LevelError},
 	{geniex_sdk.ErrCommonModelLoad, hintModelLoad, slog.LevelError},
 	{geniex_sdk.ErrCommonPluginLoad, hintPluginLoad, slog.LevelError},
 	{geniex_sdk.ErrCommonPluginInvalid, hintPluginInvalid, slog.LevelError},
@@ -147,9 +147,9 @@ var errorHints = []struct {
 	{geniex_sdk.ErrCommonAuth, hintHubAuthRequired, slog.LevelWarn},
 	{geniex_sdk.ErrCommonHubModelNotFound, hintModelNotFound, slog.LevelWarn},
 	{geniex_sdk.ErrCommonRateLimited, hintRateLimited, slog.LevelWarn},
-	{geniex_sdk.ErrCommonHubServer, hintHubUnreachable, slog.LevelError},
-	{geniex_sdk.ErrCommonNetwork, hintHubUnreachable, slog.LevelError},
-	{ErrServerUnreachable, hintServerUnreachable, slog.LevelError},
+	{geniex_sdk.ErrCommonHubServer, hintHubUnreachable, slog.LevelWarn},
+	{geniex_sdk.ErrCommonNetwork, hintHubUnreachable, slog.LevelWarn},
+	{ErrServerUnreachable, hintServerUnreachable, slog.LevelWarn},
 	{ErrPrecisionNotFound, hintPrecisionNotFound, slog.LevelWarn},
 	{ErrCPUUnsupported, hintCPUUnsupported, slog.LevelError},
 }
