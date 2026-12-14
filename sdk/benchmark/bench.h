@@ -87,6 +87,7 @@ typedef struct {
     float        temperature;
     float        top_p;
     int32_t      seed;
+    uint32_t     sampler_set_fields; /* geniex_SamplerField bits for sampler flags given on the command line */
     int32_t      warmup;
     int32_t      repeat;
     bool         reset_between_runs; /* true => geniex_llm_reset() before each run, freeing KV */
@@ -110,14 +111,17 @@ typedef struct {
 
     /* Prefill-only raw-logits mode (--logits): one forward pass over the prompt,
      * no decode loop. Bypasses the timing/warmup/repeat machinery entirely. */
-    bool    logits_mode;
-    bool    logits_last_only;        /* default: every position; set to emit only the last token's row */
-    int32_t logits_top_n;            /* per row, emit only the top-N (token_id, logit) pairs */
-    int32_t token_callback_delay_us; /* per-token busy-wait in on_token; 0 = no-op */
-    int32_t n_ctx;
-    int32_t n_ubatch;
-    int32_t n_threads;
-    int32_t ngl_override; /* -1 = use resolved alias default; >=0 overrides */
+    bool        logits_mode;
+    bool        logits_last_only;        /* default: every position; set to emit only the last token's row */
+    int32_t     logits_top_n;            /* per row, emit only the top-N (token_id, logit) pairs */
+    int32_t     token_callback_delay_us; /* per-token busy-wait in on_token; 0 = no-op */
+    int32_t     n_ctx;
+    int32_t     n_ubatch;
+    int32_t     n_threads;
+    int32_t     ngl_override;  /* -1 = use resolved alias default; >=0 overrides */
+    const char* hex_mm_select; /* NULL = inherit GGML_HEXAGON_MM_SELECT */
+    const char* hex_mm_fwht;   /* NULL = inherit GGML_HEXAGON_MM_FWHT */
+    const char* hex_fa_select; /* NULL = inherit GGML_HEXAGON_FA_SELECT */
 
     const char* spec_type;    /* speculative type(s), comma-separated (llama_cpp); NULL = disabled */
     const char* draft_model;  /* draft/MTP GGUF for draft-* spec types (NULL for ngram-*) */
@@ -129,11 +133,17 @@ typedef struct {
      * NULL / "" / "default" = burst. */
     const char* power_mode;
 
+    /* GGUF loading (llama_cpp); NULL = plugin default. */
+    const char* load_mode;
+    const char* lazy_mode;
+    bool        no_repack;
+
     /* QAIRT runtime override (qairt); NULL = GENIEX_QAIRT_LIB, then the bundled runtime.
      * Run-wide, not per cell: the QNN libraries load once per process. */
     const char* qairt_lib;
 
     const char* output_json;
+    const char* output_logits;
     const char* output_md;
     const char* cell_id;
 
@@ -239,7 +249,8 @@ void mm_shutdown(void);
  * `o->repeat * o->prompt_count` measured results into `out`. */
 void run_llm(const options_t* o, const device_t* dev, run_result_t* out);
 void run_vlm(const options_t* o, const device_t* dev, run_result_t* out);
-/* --logits: one prefill-only forward pass, writes its own JSON report.
+/* --logits: one prefill-only forward pass, writes its own JSON report (or the
+ * raw float32 file with --output-logits).
  * 0 on success, 1 when that report could not be written. */
 int run_logits(const options_t* o, const device_t* dev);
 
@@ -258,5 +269,6 @@ int write_cell_json(const options_t* o, const device_t* dev, int64_t model_size_
 int write_md_row(const options_t* o, const device_t* dev, int64_t model_size_bytes, const agg_t* a);
 int write_logits_json(const options_t* o, const device_t* dev, const geniex_LlmForwardLogitsInput* fin,
     const geniex_LlmForwardLogitsOutput* fout);
+int write_logits_raw(const char* path, const geniex_LlmForwardLogitsOutput* fout);
 
 #endif /* GENIEX_BENCH_H */

@@ -24,6 +24,9 @@ class Threadpools {
     // when batch tuning differs from main; otherwise main serves both.
     int32_t attach(llama_context* ctx, ggml_threadpool_params main, ggml_threadpool_params batch);
 
+    // Attach the pools from an earlier attach() to a replacement context.
+    void reattach(llama_context* ctx) const;
+
    private:
     ggml_threadpool* main_pool_        = nullptr;
     ggml_threadpool* batch_pool_       = nullptr;

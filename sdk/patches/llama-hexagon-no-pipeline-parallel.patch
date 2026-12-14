@@ -1,0 +1,14 @@
+--- a/ggml/src/ggml-hexagon/ggml-hexagon.cpp
++++ b/ggml/src/ggml-hexagon/ggml-hexagon.cpp
+@@ -3274,7 +3274,10 @@
+         /* .async                 = */ true,
+         /* .host_buffer           = */ false,
+         /* .buffer_from_host_ptr  = */ false,
+-        /* .events                = */ true,
++        // geniex: no events, so llama.cpp leaves pipeline parallelism off. Its four input copies per split make an IQ9
++        // layer split map most of each peer's compute buffer into the first session over the first few requests,
++        // past what the warmup at the chosen NPU ubatch maps (Gemma4-E4B at n_ubatch 1024 fails mid-request).
++        /* .events                = */ false,
+         /* .mmap_support          = */ false,
+         /* .fast_async_host_input = */ false,
+     };

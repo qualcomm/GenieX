@@ -58,9 +58,8 @@ func ParseModelType(s string) (ModelType, bool) {
 }
 
 // SplitNamePrecision splits "name[:precision]" into (name, precision). A
-// pasted model-page URL keeps its scheme, which is held back from the ':'
-// split so the scheme colon isn't mistaken for the precision separator — the
-// SDK needs the surviving host to route the hub (e.g. modelscope.cn). Name
+// pasted URL keeps its scheme out of the ':' split so the SDK rejects it
+// whole instead of as a bare name "https". Name
 // canonicalization, precision case-folding (GGUF quant labels are matched
 // upper-cased), and hub routing all happen in the SDK across the FFI boundary
 // — including Docker Hub, where the suffix is a case-sensitive registry tag
@@ -102,8 +101,9 @@ const (
 
 // ResolveHub reports the hub a pull/query will actually use for name given the
 // requested hub. HubAuto resolves to HubDocker when name carries a Docker Hub
-// prefix (docker.io/…); every other input is returned unchanged. The prefix
-// table lives in the SDK, so callers must not re-derive it. No network I/O.
+// prefix (docker.io/…) and to HubAIHub when it names an AI Hub org; every other
+// input is returned unchanged. The routing tables live in the SDK, so callers
+// must not re-derive them. No network I/O.
 func ResolveHub(name string, hub HubSource) (HubSource, error) {
 	cName := cStringIfSet(name)
 	defer cFreeIfSet(unsafe.Pointer(cName))
@@ -112,19 +112,6 @@ func ResolveHub(name string, hub HubSource) (HubSource, error) {
 		return hub, modelError(res)
 	}
 	return HubSource(out), nil
-}
-
-// ResolveAlias expands a short alias (e.g. "qwen3") to "org/repo[:precision]".
-// pull / get_paths never consult the table, so resolve first to let an alias win.
-func ResolveAlias(alias string) (string, bool) {
-	cAlias := C.CString(alias)
-	defer C.free(unsafe.Pointer(cAlias))
-	var out *C.char
-	if res := C.geniex_model_resolve_alias(cAlias, &out); res != C.GENIEX_SUCCESS {
-		return "", false
-	}
-	defer free(unsafe.Pointer(out))
-	return C.GoString(out), true
 }
 
 // FileProgress mirrors geniex_FileProgress.
@@ -429,7 +416,7 @@ type ModelPaths struct {
 	ModelType     ModelType
 }
 
-// ModelGetPaths resolves "org/repo[:precision]" (or alias) to absolute on-disk paths.
+// ModelGetPaths resolves "org/repo[:precision]" to absolute on-disk paths.
 func ModelGetPaths(name string) (*ModelPaths, error) {
 	cName := C.CString(name)
 	defer C.free(unsafe.Pointer(cName))

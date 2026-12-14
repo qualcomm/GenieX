@@ -71,6 +71,7 @@ def test_public_surface_exports():
         'init',
         'deinit',
         'set_log_level',
+        'set_llama_cpp_hexagon_config',
         'set_qairt_runtime_path',
         'get_qairt_runtime_path',
         'version',

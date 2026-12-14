@@ -45,6 +45,9 @@ Compute-unit alias resolution (`cpu` / `gpu` / `npu` / `hybrid`) lives in
 [`src/device.cpp`](src/device.cpp) (`geniex_resolve_device`) — the single source
 of truth for every binding. See [notes/run.md § Compute-unit aliases](../notes/run.md#compute-unit-aliases).
 
+For FP16 HMX, W8A8 HMX, and FWHT on the `llama_cpp` backend, see the
+[Hexagon commands and C API setup](plugins/llama_cpp/README.md).
+
 ## Build
 
 See [notes/build.md § Build the SDK](../notes/build.md#build-the-sdk) for the

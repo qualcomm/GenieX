@@ -5,10 +5,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/bytedance/sonic"
@@ -23,12 +26,30 @@ import (
 	"github.com/qualcomm/GenieX/cli/internal/render"
 )
 
-// tagServerError tags transport-layer dial errors as ErrServerUnreachable so
-// PrintError renders the "is geniex serve running?" hint. HTTP errors pass through.
-func tagServerError(err error) error {
+func tagServerError(err error, response *http.Response) error {
 	var ne *net.OpError
 	if errors.As(err, &ne) {
 		return fmt.Errorf("%w: %v", common.ErrServerUnreachable, err)
+	}
+	var apiErr *openai.Error
+	if errors.As(err, &apiErr) && apiErr.Message != "" {
+		return fmt.Errorf("%w: %s", err, apiErr.Message)
+	}
+	// Older and current GenieX servers also send a flat {"error":"...","code":...}
+	// body. openai-go preserves the response body even when decoding it fails.
+	var typeErr *json.UnmarshalTypeError
+	if response != nil && response.StatusCode >= http.StatusBadRequest && errors.As(err, &typeErr) {
+		defer response.Body.Close()
+		var body struct {
+			Message string `json:"error"`
+			Code    *int32 `json:"code"`
+		}
+		if json.NewDecoder(response.Body).Decode(&body) == nil && body.Message != "" {
+			if body.Code != nil {
+				return fmt.Errorf("server returned HTTP %d: %s (code %d)", response.StatusCode, body.Message, *body.Code)
+			}
+			return fmt.Errorf("server returned HTTP %d: %s", response.StatusCode, body.Message)
+		}
 	}
 	return err
 }
@@ -36,7 +57,7 @@ func tagServerError(err error) error {
 // tagStreamError recovers the source SDKError from the `code` extension the
 // server attaches to an SSE error event, so Processor can react to e.g.
 // ErrLlmTokenizationContextLength. Transport errors fall back to tagServerError.
-func tagStreamError(err error) error {
+func tagStreamError(err error, response *http.Response) error {
 	var se *ssestream.StreamError
 	if errors.As(err, &se) {
 		var body struct {
@@ -48,7 +69,7 @@ func tagStreamError(err error) error {
 			return geniex_sdk.SDKError(*body.Code)
 		}
 	}
-	return tagServerError(err)
+	return tagServerError(err, response)
 }
 
 var client openai.Client
@@ -82,8 +103,9 @@ func run() *cobra.Command {
 		var model struct {
 			ModelType string `json:"model_type"`
 		}
-		if err := client.Get(ctx, "models/"+fullName, nil, &model); err != nil {
-			return tagServerError(err)
+		var response *http.Response
+		if err := client.Get(ctx, "models/"+fullName, nil, &model, option.WithResponseInto(&response)); err != nil {
+			return tagServerError(err, response)
 		}
 		modelType, ok := geniex_sdk.ParseModelType(model.ModelType)
 		if !ok {
@@ -111,6 +133,12 @@ func runCompletions(ctx context.Context, name string, modelType geniex_sdk.Model
 	if err != nil {
 		return err
 	}
+	var samplerOptions []option.RequestOption
+	for _, f := range samplerFlagFields {
+		if samplerFlags.Changed(f.name) {
+			samplerOptions = append(samplerOptions, option.WithJSONSet(strings.ReplaceAll(f.name, "-", "_"), f.value))
+		}
+	}
 
 	// warm up
 	spin := render.NewSpinner("loading model...")
@@ -122,8 +150,10 @@ func runCompletions(ctx context.Context, name string, modelType geniex_sdk.Model
 	if systemPrompt != "" {
 		warmUpRequest.Messages = append(warmUpRequest.Messages, openai.SystemMessage(systemPrompt))
 	}
+	var response *http.Response
 	_, err = client.Chat.Completions.New(ctx,
 		warmUpRequest,
+		option.WithResponseInto(&response),
 		option.WithJSONSet("ngl", ngl),
 		option.WithJSONSet("nctx", nctx),
 		option.WithJSONSet("compute", computeUnit),
@@ -139,7 +169,7 @@ func runCompletions(ctx context.Context, name string, modelType geniex_sdk.Model
 	spin.Stop()
 
 	if err != nil {
-		return tagServerError(err)
+		return tagServerError(err, response)
 	}
 
 	// repl
@@ -154,11 +184,12 @@ func runCompletions(ctx context.Context, name string, modelType geniex_sdk.Model
 		TestMode:  testMode,
 		Reset: func() error {
 			history = nil
+			var response *http.Response
 			_, err := client.Chat.Completions.New(ctx, openai.ChatCompletionNewParams{
 				Messages: nil,
 				Model:    name,
-			})
-			return err
+			}, option.WithResponseInto(&response))
+			return tagServerError(err, response)
 		},
 		Run: func(prompt string, images, audios []string, onToken func(string) bool) (string, geniex_sdk.ProfileData, error) {
 			if len(images) > 0 || len(audios) > 0 {
@@ -193,22 +224,15 @@ func runCompletions(ctx context.Context, name string, modelType geniex_sdk.Model
 
 			start := time.Now()
 			acc := openai.ChatCompletionAccumulator{}
+			var response *http.Response
 			stream := client.Chat.Completions.NewStreaming(ctx, openai.ChatCompletionNewParams{
 				Messages:            history,
 				Model:               name,
 				StreamOptions:       openai.ChatCompletionStreamOptionsParam{IncludeUsage: openai.Opt(true)},
-				Temperature:         openai.Float(float64(temperature)),
-				TopP:                openai.Float(float64(topP)),
-				PresencePenalty:     openai.Float(float64(presencePenalty)),
-				FrequencyPenalty:    openai.Float(float64(frequencyPenalty)),
-				Seed:                openai.Int(int64(seed)),
 				MaxCompletionTokens: openai.Int(int64(maxTokens)),
-			},
-
+			}, append(samplerOptions,
+				option.WithResponseInto(&response),
 				option.WithJSONSet("enable_think", enableThink),
-				option.WithJSONSet("top_k", topK),
-				option.WithJSONSet("min_p", minP),
-				option.WithJSONSet("repetition_penalty", repetitionPenalty),
 				option.WithJSONSet("grammar_string", grammar),
 				option.WithJSONSet("ngl", ngl),
 				option.WithJSONSet("nctx", nctx),
@@ -221,7 +245,7 @@ func runCompletions(ctx context.Context, name string, modelType geniex_sdk.Model
 				option.WithJSONSet("spec_p_min", draftPMin),
 				option.WithJSONSet("power_mode", powerMode),
 				option.WithJSONSet("reasoning_format", "none"),
-			)
+			)...)
 
 			var firstToken time.Time
 			var profileData geniex_sdk.ProfileData
@@ -239,7 +263,8 @@ func runCompletions(ctx context.Context, name string, modelType geniex_sdk.Model
 					}
 				}
 				if chunk.Usage.PromptTokens > 0 {
-					profileData.PromptTokens = chunk.Usage.PromptTokens
+					profileData.TotalPromptTokens = chunk.Usage.PromptTokens
+					profileData.PromptTokens = chunk.Usage.PromptTokens - chunk.Usage.PromptTokensDetails.CachedTokens
 					profileData.GeneratedTokens = chunk.Usage.CompletionTokens
 					det := chunk.Usage.CompletionTokensDetails
 					profileData.DraftNAccepted = det.AcceptedPredictionTokens
@@ -259,7 +284,7 @@ func runCompletions(ctx context.Context, name string, modelType geniex_sdk.Model
 			profileData.DecodingSpeed = float64(profileData.GeneratedTokens) / float64(end.Sub(firstToken).Seconds())
 
 			if stream.Err() != nil {
-				return "", profileData, tagStreamError(stream.Err())
+				return "", profileData, tagStreamError(stream.Err(), response)
 			}
 
 			if len(acc.Choices) > 0 {

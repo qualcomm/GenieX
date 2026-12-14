@@ -153,6 +153,22 @@ enable_testing()
 #   per-model (upstream only reads it once, from GGML_HEXAGON_POWER_MODE, at
 #   backend-registry construction). See
 #   sdk/plugins/llama_cpp/src/htp_session.cpp for the caller.
+# * llama-hexagon-drop-batch-on-mmap-failure.patch drops the pending op batch when
+#   fastrpc_mmap of its buffers fails. Otherwise ~llama_context's synchronize
+#   retries the mapping and throws out of a destructor, so the plugin's NPU
+#   ubatch fallback (warmup_with_ubatch_fallback) aborts instead of retrying.
+#   It also signals the cross-session fences in the dropped batch, or a peer
+#   HTP session of a layer split waits on them forever.
+# * llama-hexagon-remap-on-mmap-failure.patch unmaps a session's buffers and maps
+#   them again largest first when one fails to map. Buffers map lazily per op
+#   batch, so a large one first used late (the output weight) can find the IOVA
+#   space fragmented although everything fits in that order (Qwen3.5-4B on both
+#   IQ9 NPUs at n_ubatch 1024).
+# * llama-hexagon-no-pipeline-parallel.patch reports no event support, so
+#   llama.cpp keeps pipeline parallelism off. Its four input copies per split
+#   make an IQ9 layer split map most of each peer's compute buffer into the
+#   first session over the first few requests, past what the NPU ubatch
+#   fallback's warmup mapped (Gemma4-E4B at n_ubatch 1024 failed mid-request).
 # * llama-opencl-adreno-cpy-constreg.patch works around an Adreno OpenCL
 #   compiler crash: kernel_cpy_f32_f32_pack's min(ne00, get_local_size(0))
 #   emits an IMINrr with two constant-class operands, which the driver's
@@ -180,7 +196,10 @@ if(GENIEX_PLUGIN_LLAMA_CPP)
     if(GGML_HEXAGON)
         list(APPEND _LLAMA_PATCHES
             "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-release-sessions.patch"
-            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-power-mode-setter.patch")
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-power-mode-setter.patch"
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-drop-batch-on-mmap-failure.patch"
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-remap-on-mmap-failure.patch"
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-no-pipeline-parallel.patch")
     endif()
     if(GGML_OPENCL)
         list(APPEND _LLAMA_PATCHES

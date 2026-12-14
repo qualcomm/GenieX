@@ -637,7 +637,7 @@ components:
           format: float
           minimum: 0
           maximum: 2
-          description: What sampling temperature to use, between 0 and 2
+          description: What sampling temperature to use, between 0 and 2. Omit for the plugin default; 0 decodes greedily
         top_p:
           type: number
           format: float
@@ -767,7 +767,7 @@ components:
           minimum: 0
           maximum: 2
           default: 0.8
-          description: What sampling temperature to use, between 0 and 2
+          description: What sampling temperature to use, between 0 and 2. Omit for the plugin default; 0 decodes greedily
         top_p:
           type: number
           format: float
@@ -844,7 +844,7 @@ components:
           description: HTP power/clock-management mode, shared by qairt and llama_cpp. Omit to use the server default set via `geniex serve --power-mode` / `GENIEX_POWER_MODE` (burst out of the box).
         spec_type:
           type: string
-          enum: ["", draft-mtp, draft-eagle3, draft-simple, ngram-simple, ngram-map-k, ngram-map-k4v, ngram-mod, ngram-cache]
+          enum: ["", draft-mtp, draft-eagle3, draft-simple, draft-dflash, draft-dspark, draft-dflash2, draft-lilicorr, ngram-simple, ngram-map-k, ngram-map-k4v, ngram-mod, ngram-cache]
           description: Speculative decoding type (llama_cpp only). Omit to use the `geniex serve --spec-type` default (disabled out of the box); set to empty to disable for this request. `draft-*` variants require `spec_draft_model`; `ngram-*` variants are self-speculative.
         spec_draft_model:
           type: string
@@ -1084,6 +1084,12 @@ components:
         prompt_tokens:
           type: integer
           description: Number of tokens in the prompt
+        prompt_tokens_details:
+          type: object
+          properties:
+            cached_tokens:
+              type: integer
+              description: Number of prompt tokens reused from the KV cache
         completion_tokens:
           type: integer
           description: Number of tokens in the generated completion

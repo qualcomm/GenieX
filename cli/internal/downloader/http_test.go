@@ -5,6 +5,8 @@ package downloader
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestSameHost(t *testing.T) {
@@ -203,5 +206,30 @@ func TestDownloadChunk_HonorsHTTPProxyEnv(t *testing.T) {
 				t.Errorf("body = %q, want %q", buf.String(), "proxy")
 			}
 		})
+	}
+}
+
+// Cancelling the context must stop a download that is waiting between retries.
+func TestDownloadChunk_CancelDuringRetryWait(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			conn.Close()
+		}
+	}))
+	defer srv.Close()
+
+	d := NewDownloader()
+	d.retryDelayMs = 30000
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(200*time.Millisecond, cancel)
+
+	start := time.Now()
+	err := d.DownloadChunk(ctx, srv.URL, 0, 5, io.Discard)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("returned after %v, want shortly after cancel", elapsed)
 	}
 }

@@ -1,0 +1,207 @@
+// Copyright (c) 2026 Qualcomm Technologies, Inc. and/or its subsidiaries.
+// SPDX-License-Identifier: BSD-3-Clause
+
+//! Everything a caller can type as a model name, parsed in one place.
+
+use crate::error::{Error, Result};
+
+/// A cached model: canonical `org/repo` plus an optional upper-cased quant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelRef {
+    pub name: String,
+    pub quant: Option<String>,
+}
+
+impl ModelRef {
+    /// Accepts a bare name, `org/repo[:quant]`, or a `docker.io/` reference. A `://` is never a
+    /// quant cut, so a pasted URL is rejected whole; the quant is upper-cased to match manifest keys.
+    pub fn parse(s: &str) -> Result<Self> {
+        let canonical = canonicalize_model_name(&docker_hub_repo_from_name(s));
+        let (name, quant) = match canonical.rsplit_once(':') {
+            Some((name, quant)) if !quant.starts_with("//") => {
+                let quant = (!quant.is_empty()).then(|| quant.to_ascii_uppercase());
+                (name.to_string(), quant)
+            }
+            _ => (canonical, None),
+        };
+        validate_name(&name)?;
+        Ok(Self { name, quant })
+    }
+}
+
+/// Reject anything but a plain `org/repo` so a name can't escape the models dir.
+pub fn validate_name(name: &str) -> Result<()> {
+    let ok = name.len() <= 255
+        && name.matches('/').count() == 1
+        && name
+            .split('/')
+            .all(|c| !c.is_empty() && c != "." && c != ".." && !c.contains(['\\', '\0']));
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::InvalidModelName(name.to_string()))
+    }
+}
+
+/// Lowercased AI Hub orgs; `ai-hub-models` is an alias for `qualcomm`.
+const AI_HUB_ORGS: &[&str] = &["qualcomm", "ai-hub-models"];
+
+/// Bare names land under `qualcomm/`, so every alias maps to one cache entry.
+pub(crate) fn canonicalize_model_name(name: &str) -> String {
+    match name.split_once('/') {
+        None => format!("qualcomm/{name}"),
+        Some((org, repo)) if org.eq_ignore_ascii_case("ai-hub-models") => {
+            format!("qualcomm/{repo}")
+        }
+        Some(_) => name.to_string(),
+    }
+}
+
+/// The AI Hub `display_name` for an AI Hub org's model, ignoring any `:quant`.
+pub(crate) fn aihub_display_name_from_repo(model_name: &str) -> Option<&str> {
+    let without_quant = model_name.split_once(':').map_or(model_name, |(n, _)| n);
+    let (org, repo) = without_quant.split_once('/')?;
+    if org.is_empty() || repo.is_empty() {
+        return None;
+    }
+    let org_lower = org.to_ascii_lowercase();
+    if AI_HUB_ORGS.iter().any(|o| *o == org_lower) {
+        Some(repo)
+    } else {
+        None
+    }
+}
+
+/// A bare "ai/x" is never treated as Docker Hub: an HF org could be named `ai`.
+const DOCKER_HUB_PREFIXES: &[&str] = &["docker.io/", "index.docker.io/", "registry-1.docker.io/"];
+
+pub fn is_docker_hub_reference(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    DOCKER_HUB_PREFIXES.iter().any(|p| lower.starts_with(p))
+}
+
+pub(crate) fn docker_hub_repo_from_name(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    for p in DOCKER_HUB_PREFIXES {
+        if lower.starts_with(p) {
+            return name[p.len()..].to_string();
+        }
+    }
+    name.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aihub_display_name_from_repo_cases() {
+        for (repo, want) in [
+            ("qualcomm/Qwen3-4B", Some("Qwen3-4B")),
+            (
+                "ai-hub-models/Llama-v3.2-3B-Chat",
+                Some("Llama-v3.2-3B-Chat"),
+            ),
+            ("Qualcomm/Qwen3-4B", Some("Qwen3-4B")),
+            (
+                "AI-Hub-Models/Llama-v3.2-3B-Chat",
+                Some("Llama-v3.2-3B-Chat"),
+            ),
+            ("qualcomm/Qwen3-4B:Q4_K_M", Some("Qwen3-4B")),
+            ("aihub/llama_v3_2_3b_instruct", None),
+            ("ggml-org/Qwen3-0.6B-GGUF", None),
+            ("bartowski/Foo", None),
+            ("qualcomm", None),
+            ("qualcomm/", None),
+            ("/Qwen3-4B", None),
+            ("ai-hub-models/", None),
+        ] {
+            assert_eq!(aihub_display_name_from_repo(repo), want, "{repo}");
+        }
+    }
+
+    #[test]
+    fn canonicalize_model_name_cases() {
+        for (name, want) in [
+            ("llama_v3_2_3b_instruct", "qualcomm/llama_v3_2_3b_instruct"),
+            ("qualcomm/Qwen3-4B", "qualcomm/Qwen3-4B"),
+            ("ggml-org/Qwen3-1.7B-GGUF", "ggml-org/Qwen3-1.7B-GGUF"),
+            (
+                "ai-hub-models/Llama-v3.2-3B-Chat",
+                "qualcomm/Llama-v3.2-3B-Chat",
+            ),
+            ("AI-Hub-Models/Qwen3-4B", "qualcomm/Qwen3-4B"),
+            ("ai-hub-models/Qwen3-4B:Q4_K_M", "qualcomm/Qwen3-4B:Q4_K_M"),
+        ] {
+            assert_eq!(canonicalize_model_name(name), want, "{name}");
+        }
+    }
+
+    #[test]
+    fn docker_hub_reference_needs_an_explicit_prefix() {
+        for (name, docker) in [
+            ("docker.io/ai/gemma3", true),
+            ("DOCKER.IO/ai/gemma3", true),
+            ("index.docker.io/ai/gemma3", true),
+            ("https://hub.docker.com/r/ai/gemma3", false),
+            ("ai/gemma3", false),
+            ("ggml-org/Qwen3-1.7B-GGUF", false),
+        ] {
+            assert_eq!(is_docker_hub_reference(name), docker, "{name}");
+        }
+    }
+
+    #[test]
+    fn docker_hub_repo_from_name_strips_known_prefixes() {
+        for name in [
+            "docker.io/ai/gemma3",
+            "index.docker.io/ai/gemma3",
+            "ai/gemma3",
+        ] {
+            assert_eq!(docker_hub_repo_from_name(name), "ai/gemma3", "{name}");
+        }
+    }
+
+    #[test]
+    fn parse_cases() {
+        for (input, name, quant) in [
+            ("Bare", "qualcomm/Bare", None),
+            ("Bare:q4_k_m", "qualcomm/Bare", Some("Q4_K_M")),
+            ("Org/Repo:", "Org/Repo", None),
+            ("ai-hub-models/X:w4a16", "qualcomm/X", Some("W4A16")),
+            ("docker.io/ai/smollm2", "ai/smollm2", None),
+        ] {
+            let r = ModelRef::parse(input).unwrap();
+            assert_eq!(
+                (r.name.as_str(), r.quant.as_deref()),
+                (name, quant),
+                "{input}"
+            );
+        }
+        for bad in [
+            "a/b/c",
+            "../etc",
+            "a/..",
+            "a\\b/c",
+            "https://example.com/x/y",
+            "https://huggingface.co/ggml-org/Qwen3",
+            "https://huggingface.co/ggml-org/Qwen3:Q8_0",
+            "https://modelscope.cn/models/Qwen/Qwen3-0.6B-GGUF",
+            "https://hub.docker.com/r/ai/gemma3",
+        ] {
+            assert!(ModelRef::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn validate_name_rules() {
+        for ok in ["Qwen/Qwen3-4B-Instruct", "a/b"] {
+            assert!(validate_name(ok).is_ok(), "{ok:?}");
+        }
+        for bad in [
+            "../etc", "a/..", "./b", "a\\b", "", "onlyone", "a/b/c", "a//b", "a/b\0",
+        ] {
+            assert!(validate_name(bad).is_err(), "{bad:?}");
+        }
+    }
+}

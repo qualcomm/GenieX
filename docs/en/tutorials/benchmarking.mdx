@@ -87,7 +87,7 @@ The minimum required flags are `--plugin`, `--device`, and `-m`. The model argum
     Output:
 
     ```text
-    [ok  ] cell  plugin=llama_cpp  device=npu  ngl=999  ttft=349.2ms  prefill=60.2tps  decode=21.8tps  gen=128 tok
+    [ok  ] cell  plugin=llama_cpp  device=npu  ngl=-1  ttft=349.2ms  prefill=60.2tps  decode=21.8tps  gen=128 tok
     ```
   </Tab>
   <Tab title="Linux ARM64">
@@ -100,12 +100,12 @@ The minimum required flags are `--plugin`, `--device`, and `-m`. The model argum
     Output:
 
     ```text
-    [ok  ] cell  plugin=llama_cpp  device=npu  ngl=999  ttft=358.4ms  prefill=58.7tps  decode=20.1tps  gen=128 tok
+    [ok  ] cell  plugin=llama_cpp  device=npu  ngl=-1  ttft=358.4ms  prefill=58.7tps  decode=20.1tps  gen=128 tok
     ```
   </Tab>
 </Tabs>
 
-By default `geniex-bench` runs **1 warmup + 5 measured repetitions** with 512 random input tokens and generates 128 tokens at temperature 0.0 (deterministic). Numbers are aggregated as median ± stdev across the 5 runs. Like `llama-bench`, timing runs never stop early on an end-of-sequence token, so every run generates exactly `-n` tokens (`llama_cpp` plugin; `--accuracy` runs still stop on EOS).
+By default `geniex-bench` runs **1 warmup + 5 measured repetitions** with 512 random input tokens and generates 128 tokens with seed 42 (reproducible). Numbers are aggregated as median ± stdev across the 5 runs. Like `llama-bench`, timing runs never stop early on an end-of-sequence token, so every run generates exactly `-n` tokens (`llama_cpp` plugin; `--accuracy` runs still stop on EOS).
 
 ## **Step 3: Compare compute backends**
 
@@ -126,8 +126,8 @@ Run the same model with `--device cpu`, `--device npu`, and `--device hybrid` to
 
     ```text
     [ok  ] cell  plugin=llama_cpp  device=cpu     ngl=0    ttft=476.2ms  prefill=25.3tps  decode=18.5tps  gen=128 tok
-    [ok  ] cell  plugin=llama_cpp  device=npu     ngl=999  ttft=340.1ms  prefill=62.8tps  decode=23.1tps  gen=128 tok
-    [ok  ] cell  plugin=llama_cpp  device=hybrid  ngl=999  ttft=198.4ms  prefill=91.5tps  decode=27.4tps  gen=128 tok
+    [ok  ] cell  plugin=llama_cpp  device=npu     ngl=-1  ttft=340.1ms  prefill=62.8tps  decode=23.1tps  gen=128 tok
+    [ok  ] cell  plugin=llama_cpp  device=hybrid  ngl=-1  ttft=198.4ms  prefill=91.5tps  decode=27.4tps  gen=128 tok
     ```
   </Tab>
   <Tab title="Linux ARM64">
@@ -143,8 +143,8 @@ Run the same model with `--device cpu`, `--device npu`, and `--device hybrid` to
 
     ```text
     [ok  ] cell  plugin=llama_cpp  device=cpu     ngl=0    ttft=512.3ms  prefill=21.4tps  decode=15.2tps  gen=128 tok
-    [ok  ] cell  plugin=llama_cpp  device=npu     ngl=999  ttft=395.1ms  prefill=53.2tps  decode=18.8tps  gen=128 tok
-    [ok  ] cell  plugin=llama_cpp  device=hybrid  ngl=999  ttft=241.7ms  prefill=78.3tps  decode=22.6tps  gen=128 tok
+    [ok  ] cell  plugin=llama_cpp  device=npu     ngl=-1  ttft=395.1ms  prefill=53.2tps  decode=18.8tps  gen=128 tok
+    [ok  ] cell  plugin=llama_cpp  device=hybrid  ngl=-1  ttft=241.7ms  prefill=78.3tps  decode=22.6tps  gen=128 tok
     ```
   </Tab>
 </Tabs>
@@ -159,6 +159,33 @@ Run the same model with `--device cpu`, `--device npu`, and `--device hybrid` to
 | `gpu` | OpenCL path; use when comparing GPU vs NPU on llama_cpp models. |
 
 <Note>Qualcomm AI Hub Models (`--plugin qairt`) run on NPU only — `--device cpu`, `gpu`, or `hybrid` are silently coerced to `npu`.</Note>
+
+## **Compare INT HMX with INT HMX + FWHT**
+
+On supported Snapdragon targets, use the `llama_cpp` plugin's Hexagon controls to compare W8A8 INT HMX with and without the online block-32 FWHT rotation. The example below uses one logical device spanning both NPUs on IQ9.
+
+```bash bash
+MODEL=/path/to/model.gguf
+PROMPT=/path/to/prompt.txt
+
+# INT HMX
+"$BENCH" --plugin llama_cpp --device npu --device-id HTP0 \
+  --devices 'HTP0[0-1]' --hex-nhmx 1 \
+  --hex-rt-repack 1 --hex-oplower 1 \
+  -m "$MODEL" --prompt-file "$PROMPT" \
+  -c 32768 -ub 128 -n 128 -r 5 --power-mode burst \
+  --hex-mm-select 3 --hex-mm-fwht 0
+
+# INT HMX + FWHT
+"$BENCH" --plugin llama_cpp --device npu --device-id HTP0 \
+  --devices 'HTP0[0-1]' --hex-nhmx 1 \
+  --hex-rt-repack 1 --hex-oplower 1 \
+  -m "$MODEL" --prompt-file "$PROMPT" \
+  -c 32768 -ub 128 -n 128 -r 5 --power-mode burst \
+  --hex-mm-select 3 --hex-mm-fwht 1
+```
+
+Run the two configurations as separate invocations because the Hexagon engine settings apply to the whole process. For a fair A/B comparison, change only `--hex-mm-fwht`, keeping the model, prompt, context, microbatch, generation length, repetitions, power mode, and flash-attention setting identical. HMX primarily affects prompt evaluation; very small matmul batches can continue to use HVX.
 
 ## **Reading the numbers**
 
@@ -180,14 +207,15 @@ Hold these variables constant when comparing two models or configs:
 
 | What to fix | Flag | Default |
 |---|---|---|
-| Context size | `-c` / `--ctx-size` | 512 random tokens |
+| Prompt length | `-p` / `--n-prompt` | 512 random tokens |
+| Context size | `-c` / `--ctx-size` | 0 (from the model) |
 | Generated tokens | `-n` / `--n-gen` | 128 |
-| Sampling temperature | `--temperature` | 0.0 |
+| Sampling temperature | `--temperature` | plugin default |
 | Random seed | `--seed` | 42 |
 | Repetitions | `-r` | 5 |
 | Warmup runs | `--warmup` | 1 |
 
-The defaults are already set for reproducible comparisons (temperature 0.0, seed 42, 5 measured repetitions). Change any of them with care — a higher `-n` captures more of the decode curve, while a higher `-c` tests the model under a longer context.
+The defaults are already set for reproducible comparisons (seed 42, 5 measured repetitions). Change any of them with care — a higher `-n` captures more of the decode curve, while a higher `-c` tests the model under a longer context.
 
 **Common mistakes:**
 
@@ -210,7 +238,7 @@ The JSON includes per-run timing and aggregated stats (median / min / max / mean
 
 ```json
 {
-  "schema_version": "2",
+  "schema_version": "7",
   "cell_id": "Qwen3-1.7B-llama_cpp-hybrid",
   "plugin": "llama_cpp",
   "device": "hybrid",

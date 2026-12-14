@@ -66,7 +66,8 @@ GenieX **仅在高通骁龙（Qualcomm Snapdragon）上运行**。找到你的�
 geniex infer google/gemma-4-E4B-it-qat-q4_0-gguf
 
 # 来自 ModelScope 的 GGUF → llama.cpp（NPU / GPU / CPU）
-geniex infer https://modelscope.cn/models/Qwen/Qwen3-0.6B-GGUF
+geniex pull Qwen/Qwen3-0.6B-GGUF --model-hub modelscope
+geniex infer Qwen/Qwen3-0.6B-GGUF
 
 # 来自 Qualcomm AI Hub 的预编译模型包 → Qualcomm AI Engine Direct（NPU）
 geniex infer ai-hub-models/Qwen2.5-VL-7B-Instruct
@@ -155,7 +156,7 @@ curl http://127.0.0.1:18181/v1/chat/completions \
 
 ```kotlin
 dependencies {
-    implementation("com.qualcomm.qti:geniex-android:0.4.0")
+    implementation("com.qualcomm.qti:geniex-android:0.10.0")
 }
 ```
 
@@ -240,6 +241,26 @@ GenieX 拥有两套运行时，让你在同一技术栈中既能获得**广泛�
 </a>
 
 ---
+
+## 📑 引用
+
+如果 GenieX 对你的研究或产品工作有帮助，请按如下方式引用：
+
+```bibtex
+@software{qualcomm_geniex,
+    title = {GenieX},
+    url = {https://github.com/qualcomm/GenieX},
+    publisher = {Qualcomm AI Hub},
+    author = {Chen, Wei and Li, Zhiyuan and Zhu, Lingyue and Chen, Hongzhi and
+              Wu, Mengsheng and Qian, Yichen and Zhu, Zhenxuan and
+              Cheng, Zhiyuan and Zhang, Dengchuan and Li, Yin and
+              Dong, Likuan and Cao, Wenwen},
+    year = {2026},
+}
+```
+
+\* Wei Chen 与 Zhiyuan Li 为同等贡献作者。
+
 
 ## 📄 许可证
 

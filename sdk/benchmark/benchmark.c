@@ -248,6 +248,14 @@ int main(int argc, char** argv) {
     options_t o;
     parse_args(argc, argv, &o);
 
+    /* The llama_cpp plugin applies these in its own CRT before backend registration. */
+    const geniex_LlamaCppHexagonConfig hexagon = {
+        o.hex_mm_select ? o.hex_mm_select[0] - '0' : -1,
+        o.hex_mm_fwht ? o.hex_mm_fwht[0] - '0' : -1,
+        o.hex_fa_select ? o.hex_fa_select[0] - '0' : -1,
+    };
+    check(geniex_set_llama_cpp_hexagon_config(&hexagon), "geniex_set_llama_cpp_hexagon_config");
+
     signal(SIGTERM, handle_abort_signal);
     signal(SIGABRT, handle_abort_signal);
 

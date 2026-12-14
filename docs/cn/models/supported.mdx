@@ -36,7 +36,6 @@ geniex infer unsloth/Phi-4-mini-instruct-GGUF
 
 提示时选择：
 
-- **模型类型** —— 视觉-语言模型（Qwen3-VL 系列）选 `vlm`，其他选 `llm`。
 - **精度（量化）** —— `Q4_0` 在 Hexagon NPU 上支持最佳。详见[支持的精度（量化）](#支持的精度量化)。
 
 ### 设置 Hugging Face 令牌
@@ -312,6 +311,7 @@ Choose a precision version to download
 | `Q8_0` | GPU / CPU | 质量更好，磁盘与显存约为 2 倍。 |
 | `F16` | GPU / CPU | 参考精度。主要用于评估——较大且较慢。 |
 | `Q4_K_M`、`Q5_K_M` 等 | GPU / CPU | 混合精度 K-quants。未针对 Hexagon NPU 优化。 |
+| `UD-Q4_K_XL`、`UD-IQ4_XS` 等 | GPU / CPU | Unsloth Dynamic 量化。请保留 `UD-` 前缀，如 `unsloth/<repo>-GGUF:UD-IQ4_XS`；仓库中没有同名普通量化时，也可直接写 `IQ4_XS`。 |
 
 <Tip>若希望模型落到 Hexagon NPU，请坚持使用 `Q4_0`。其他精度也可运行，但通常会回退到 GPU 或 CPU。</Tip>
 

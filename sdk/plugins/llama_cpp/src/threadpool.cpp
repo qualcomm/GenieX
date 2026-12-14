@@ -72,4 +72,8 @@ int32_t Threadpools::attach(llama_context* ctx, ggml_threadpool_params main, ggm
     return GENIEX_SUCCESS;
 }
 
+void Threadpools::reattach(llama_context* ctx) const {
+    if (this->main_pool_) llama_attach_threadpool(ctx, this->main_pool_, this->batch_pool_);
+}
+
 }  // namespace geniex

@@ -8,6 +8,7 @@ from ctypes import POINTER, byref, c_char_p, c_float, c_int32, c_void_p, cast, c
 
 from ._ffi._api import GENIEX_ERROR_LLM_TOKENIZATION_CONTEXT_LENGTH, _check, _str_list_to_c, load_library
 from ._ffi._types import (
+    GENIEX_SAMPLER_FIELDS,
     geniex_ChatTemplateGrammar,
     geniex_GenerationConfig,
     geniex_GrammarTrigger,
@@ -128,14 +129,14 @@ def _free_chat_template_grammar(lib, grammar: geniex_ChatTemplateGrammar) -> Non
 
 
 def _build_sampler(
-    temperature: float,
-    top_p: float,
-    top_k: int,
-    min_p: float,
-    repetition_penalty: float,
-    presence_penalty: float,
-    frequency_penalty: float,
-    seed: int,
+    temperature: float | None,
+    top_p: float | None,
+    top_k: int | None,
+    min_p: float | None,
+    repetition_penalty: float | None,
+    presence_penalty: float | None,
+    frequency_penalty: float | None,
+    seed: int | None,
     grammar: str | None,
     chat_template_grammar: ChatTemplateGrammar | None = None,
 ) -> geniex_SamplerConfig:
@@ -172,17 +173,21 @@ def _build_sampler(
             c_grammar.preserved_token_count = len(chat_template_grammar.preserved_tokens)
             keepalive.append(preserved_array)
 
+    values = {
+        'temperature': temperature,
+        'top_p': top_p,
+        'top_k': top_k,
+        'min_p': min_p,
+        'repetition_penalty': repetition_penalty,
+        'presence_penalty': presence_penalty,
+        'frequency_penalty': frequency_penalty,
+        'seed': seed,
+    }
     sampler = geniex_SamplerConfig(
-        temperature=temperature,
-        top_p=top_p,
-        top_k=top_k,
-        min_p=min_p,
-        repetition_penalty=repetition_penalty,
-        presence_penalty=presence_penalty,
-        frequency_penalty=frequency_penalty,
-        seed=seed,
+        **{name: value or 0 for name, value in values.items()},
         grammar_string=_enc(grammar),
         chat_template_grammar=c_grammar,
+        set_fields=sum(GENIEX_SAMPLER_FIELDS[name] for name, value in values.items() if value is not None),
     )
     sampler._chat_template_grammar_keepalive = keepalive
     return sampler
@@ -294,6 +299,7 @@ class GenieXLLM:
                 geniex_LlmChatMessage(
                     role=msg['role'].encode(),
                     content=(msg['content'] if isinstance(msg.get('content'), str) else '').encode(),
+                    reasoning_content=_enc(msg.get('reasoning_content')),
                     **_tool_fields(msg, keepalive),
                 )
                 for msg in messages
@@ -325,15 +331,15 @@ class GenieXLLM:
         prompt: str | None = None,
         *,
         max_new_tokens: int = 512,
-        # 0 = defer to bundle/plugin default. Pass non-zero to override.
-        temperature: float = 0.0,
-        top_p: float = 0.0,
-        top_k: int = 0,
-        min_p: float = 0.0,
-        repetition_penalty: float = 0.0,
-        presence_penalty: float = 0.0,
-        frequency_penalty: float = 0.0,
-        seed: int = 0,
+        # None = bundle/plugin default; 0 is used as given (temperature 0 = greedy).
+        temperature: float | None = None,
+        top_p: float | None = None,
+        top_k: int | None = None,
+        min_p: float | None = None,
+        repetition_penalty: float | None = None,
+        presence_penalty: float | None = None,
+        frequency_penalty: float | None = None,
+        seed: int | None = None,
         stop: list[str] | None = None,
         grammar: str | None = None,
         chat_template_grammar: ChatTemplateGrammar | None = None,
@@ -456,32 +462,42 @@ class GenieXLLM:
         _check(lib.geniex_llm_reset(self._handle))
 
     def forward_logits(
-        self, input_ids: list[int], *, all_positions: bool = False, top_n: int = 0
+        self,
+        input_ids: list[int] | None = None,
+        *,
+        prompt: str | None = None,
+        all_positions: bool = False,
+        top_n: int = 0,
     ) -> list[list[float]] | list[list[tuple[int, float]]]:
-        """Run a single forward pass over ``input_ids`` and return raw logits.
+        """Run a single forward pass over ``input_ids`` (or ``prompt``) and return raw logits.
+
+        Pass either pre-tokenized ``input_ids`` or a ``prompt`` string; when both
+        are given ``input_ids`` wins. A ``prompt`` is tokenized by the plugin the
+        same way ``generate`` does, including the model's special tokens.
 
         With ``all_positions=False`` (default) there is one row (the last
         token's logits); with ``all_positions=True`` there is one row per input
         token. ``top_n=0`` (default) returns each row as ``vocab_size`` floats
         (column index is the token id). ``top_n>0`` returns each row as a list
-        of ``(token_id, logit)`` pairs sorted by descending logit. The caller
-        owns any special tokens; none are added. Intended for on-target accuracy
-        metrics (perplexity, MMLU, MMMU).
+        of ``(token_id, logit)`` pairs sorted by descending logit. With
+        ``input_ids`` the caller owns any special tokens; none are added.
+        Intended for on-target accuracy metrics (perplexity, MMLU, MMMU) and
+        classification or routing.
         """
-        if not input_ids:
-            raise ValueError('input_ids must be non-empty')
+        if not input_ids and prompt is None:
+            raise ValueError('input_ids or prompt must be provided')
         if top_n < 0:
             raise ValueError('top_n must be >= 0')
         lib = load_library()
 
-        n = len(input_ids)
-        IdArray = c_int32 * n
-        ids = IdArray(*[int(t) for t in input_ids])
+        n = len(input_ids) if input_ids else 0
+        ids = (c_int32 * n)(*[int(t) for t in input_ids or []])
         inp = geniex_LlmForwardLogitsInput(
-            input_ids=cast(ids, POINTER(c_int32)),
+            input_ids=cast(ids, POINTER(c_int32)) if n else None,
             input_ids_count=n,
             all_positions=all_positions,
             top_n=top_n,
+            prompt_utf8=None if prompt is None else prompt.encode(),
         )
         out = geniex_LlmForwardLogitsOutput()
         _check(lib.geniex_llm_forward_logits(self._handle, byref(inp), byref(out)))
@@ -559,6 +575,7 @@ def _build_vlm_messages(messages: list[dict]):
         role = msg['role'].encode()
         content = msg.get('content', '')
         tools = _tool_fields(msg, _content_refs)
+        tools['reasoning_content'] = _enc(msg.get('reasoning_content'))
 
         if isinstance(content, str):
             ContentArray = geniex_VlmContent * 1
@@ -659,15 +676,15 @@ class GenieXVLM:
         prompt: str,
         *,
         max_new_tokens: int = 512,
-        # 0 = defer to bundle/plugin default. Pass non-zero to override.
-        temperature: float = 0.0,
-        top_p: float = 0.0,
-        top_k: int = 0,
-        min_p: float = 0.0,
-        repetition_penalty: float = 0.0,
-        presence_penalty: float = 0.0,
-        frequency_penalty: float = 0.0,
-        seed: int = 0,
+        # None = bundle/plugin default; 0 is used as given (temperature 0 = greedy).
+        temperature: float | None = None,
+        top_p: float | None = None,
+        top_k: int | None = None,
+        min_p: float | None = None,
+        repetition_penalty: float | None = None,
+        presence_penalty: float | None = None,
+        frequency_penalty: float | None = None,
+        seed: int | None = None,
         stop: list[str] | None = None,
         grammar: str | None = None,
         chat_template_grammar: ChatTemplateGrammar | None = None,

@@ -14,17 +14,22 @@ import (
 )
 
 type ProfileData struct {
-	TTFT            int64
-	MediaTime       int64
-	PromptTime      int64
-	DecodeTime      int64
-	PromptTokens    int64
-	GeneratedTokens int64
-	PrefillSpeed    float64
-	DecodingSpeed   float64
-	DraftNTotal     int64
-	DraftNAccepted  int64
-	StopReason      string
+	TTFT              int64
+	MediaTime         int64
+	PromptTime        int64
+	DecodeTime        int64
+	PromptTokens      int64 // Evaluated in prefill.
+	TotalPromptTokens int64 // Full requested input, including tokens reused from the KV cache.
+	GeneratedTokens   int64
+	PrefillSpeed      float64
+	DecodingSpeed     float64
+	DraftNTotal       int64
+	DraftNAccepted    int64
+	StopReason        string
+}
+
+func (p ProfileData) CachedPromptTokens() int64 {
+	return max(p.TotalPromptTokens-p.PromptTokens, 0)
 }
 
 func (p ProfileData) TotalTokens() int64 {
@@ -38,17 +43,18 @@ func (p ProfileData) TotalTimeUs() int64 {
 // LCOV_EXCL_START
 func newProfileDataFromCPtr(c C.geniex_ProfileData) ProfileData {
 	return ProfileData{
-		TTFT:            int64(c.ttft),
-		MediaTime:       int64(c.media_time),
-		PromptTime:      int64(c.prompt_time),
-		DecodeTime:      int64(c.decode_time),
-		PromptTokens:    int64(c.prompt_tokens),
-		GeneratedTokens: int64(c.generated_tokens),
-		PrefillSpeed:    float64(c.prefill_speed),
-		DecodingSpeed:   float64(c.decoding_speed),
-		DraftNTotal:     int64(c.draft_n_total),
-		DraftNAccepted:  int64(c.draft_n_accepted),
-		StopReason:      C.GoString(c.stop_reason),
+		TTFT:              int64(c.ttft),
+		MediaTime:         int64(c.media_time),
+		PromptTime:        int64(c.prompt_time),
+		DecodeTime:        int64(c.decode_time),
+		PromptTokens:      int64(c.prompt_tokens),
+		TotalPromptTokens: int64(c.total_prompt_tokens),
+		GeneratedTokens:   int64(c.generated_tokens),
+		PrefillSpeed:      float64(c.prefill_speed),
+		DecodingSpeed:     float64(c.decoding_speed),
+		DraftNTotal:       int64(c.draft_n_total),
+		DraftNAccepted:    int64(c.draft_n_accepted),
+		StopReason:        C.GoString(c.stop_reason),
 	}
 }
 
@@ -232,6 +238,20 @@ type ChatTemplateGrammar struct {
 	PreservedTokens  []int32
 }
 
+// SamplerField marks a SamplerConfig numeric field as set, so a zero value is used as given.
+type SamplerField uint32
+
+const (
+	SamplerTemperature SamplerField = 1 << iota
+	SamplerTopP
+	SamplerTopK
+	SamplerMinP
+	SamplerRepetitionPenalty
+	SamplerPresencePenalty
+	SamplerFrequencyPenalty
+	SamplerSeed
+)
+
 type SamplerConfig struct {
 	Temperature         float32
 	TopP                float32
@@ -244,6 +264,7 @@ type SamplerConfig struct {
 	GrammarPath         string
 	GrammarString       string
 	ChatTemplateGrammar ChatTemplateGrammar
+	SetFields           SamplerField
 }
 
 func chatTemplateGrammarFromCPtr(src *C.geniex_ChatTemplateGrammar) ChatTemplateGrammar {
@@ -355,6 +376,7 @@ func (sc SamplerConfig) toCPtr() *C.geniex_SamplerConfig {
 		seed:               C.int32_t(sc.Seed),
 		grammar_path:       cStringIfSet(sc.GrammarPath),
 		grammar_string:     cStringIfSet(sc.GrammarString),
+		set_fields:         C.uint32_t(sc.SetFields),
 	}
 	fillChatTemplateGrammar(&cPtr.chat_template_grammar, sc.ChatTemplateGrammar)
 	return cPtr
@@ -441,6 +463,9 @@ type ModelConfig struct {
 	SpecNMin            int32
 	SpecPMin            float32
 	PowerMode           PowerMode
+	LoadMode            string
+	LazyMode            string
+	NoRepack            bool
 }
 
 // fillC writes mc into an embedded C struct; pair with freeCModelConfig to
@@ -463,6 +488,9 @@ func (mc ModelConfig) fillC(out *C.geniex_ModelConfig) {
 		spec_n_min:            C.int32_t(mc.SpecNMin),
 		spec_p_min:            C.float(mc.SpecPMin),
 		power_mode:            C.geniex_PowerMode(mc.PowerMode),
+		load_mode:             cStringIfSet(mc.LoadMode),
+		lazy_mode:             cStringIfSet(mc.LazyMode),
+		no_repack:             C.bool(mc.NoRepack),
 	}
 }
 
@@ -474,6 +502,8 @@ func freeCModelConfig(c *C.geniex_ModelConfig) {
 	cFreeIfSet(unsafe.Pointer(c.chat_template_content))
 	cFreeIfSet(unsafe.Pointer(c.spec_type))
 	cFreeIfSet(unsafe.Pointer(c.spec_draft_model))
+	cFreeIfSet(unsafe.Pointer(c.load_mode))
+	cFreeIfSet(unsafe.Pointer(c.lazy_mode))
 }
 
 // LCOV_EXCL_STOP

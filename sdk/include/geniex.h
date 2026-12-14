@@ -257,6 +257,28 @@ GENIEX_API int32_t geniex_set_qairt_runtime_path(const char* path);
  */
 GENIEX_API const char* geniex_get_qairt_runtime_path(void);
 
+/**
+ * llama.cpp Hexagon engine selection. A field set to -1 inherits the process
+ * environment, then the SDK default (W8A8 HMX for matmul, upstream's default
+ * for flash attention, FWHT off). Other accepted values mirror
+ * GGML_HEXAGON_MM_SELECT, GGML_HEXAGON_MM_FWHT and GGML_HEXAGON_FA_SELECT.
+ *
+ * Set this before geniex_init() (or, for an explicitly registered Android
+ * plugin, before geniex_register_plugin()). The configuration is process-wide
+ * because ggml-hexagon reads it once during backend registration.
+ */
+typedef struct {
+    int32_t mm_select; /** -1 inherit; 0 off, 1 HVX, 2 FP16 HMX, 3 W8A8 HMX */
+    int32_t mm_fwht;   /** -1 inherit; 0 off, 1 W8A8 block-32 FWHT */
+    int32_t fa_select; /** -1 inherit; 0 off, 1 HVX, 2 FP16 HMX, 3 W8A8 HMX */
+} geniex_LlamaCppHexagonConfig;
+
+/** Store process-wide llama.cpp Hexagon engine controls. */
+GENIEX_API int32_t geniex_set_llama_cpp_hexagon_config(const geniex_LlamaCppHexagonConfig* config);
+
+/** Read the stored llama.cpp Hexagon engine controls. */
+GENIEX_API int32_t geniex_get_llama_cpp_hexagon_config(geniex_LlamaCppHexagonConfig* config);
+
 // clang-format off
 /**
  * @brief Set the QAIRT per-operator profiling output path.
@@ -441,8 +463,9 @@ typedef struct {
     int64_t prompt_time; /* Prefill time (us); includes media-token prefill, excludes encoder */
     int64_t decode_time; /* Token generation time (us) */
 
-    int64_t prompt_tokens;    /* Number of prompt tokens (text + media tokens) */
-    int64_t generated_tokens; /* Number of generated tokens */
+    int64_t prompt_tokens;       /* Prompt tokens evaluated in prefill (text + media tokens) */
+    int64_t total_prompt_tokens; /* Full requested prompt tokens, including those reused from the KV cache */
+    int64_t generated_tokens;    /* Number of generated tokens */
 
     double prefill_speed;  /* Prefill speed (tokens/sec) */
     double decoding_speed; /* Decoding speed (tokens/sec) */
@@ -503,7 +526,23 @@ typedef struct {
     int32_t                preserved_token_count;
 } geniex_ChatTemplateGrammar;
 
-/** Text generation sampling parameters */
+/** Bits for geniex_SamplerConfig.set_fields */
+typedef enum {
+    GENIEX_SAMPLER_FIELD_TEMPERATURE        = 1u << 0,
+    GENIEX_SAMPLER_FIELD_TOP_P              = 1u << 1,
+    GENIEX_SAMPLER_FIELD_TOP_K              = 1u << 2,
+    GENIEX_SAMPLER_FIELD_MIN_P              = 1u << 3,
+    GENIEX_SAMPLER_FIELD_REPETITION_PENALTY = 1u << 4,
+    GENIEX_SAMPLER_FIELD_PRESENCE_PENALTY   = 1u << 5,
+    GENIEX_SAMPLER_FIELD_FREQUENCY_PENALTY  = 1u << 6,
+    GENIEX_SAMPLER_FIELD_SEED               = 1u << 7,
+} geniex_SamplerField;
+
+/**
+ * Text generation sampling parameters.
+ * A numeric field is used as given when it is non-zero or its geniex_SamplerField bit is in set_fields;
+ * otherwise the plugin default applies. Set the bit to pass a literal 0 (temperature 0 = greedy).
+ */
 typedef struct {
     float                      temperature;        /* Sampling temperature (0.0-2.0) */
     float                      top_p;              /* Nucleus sampling parameter (0.0-1.0) */
@@ -517,6 +556,7 @@ typedef struct {
     const char*                grammar_string;     /* Optional grammar string (BNF-like format) */
     bool                       ignore_eos; /* Never sample EOS/EOG, so generation runs to max_tokens (llama_cpp only) */
     geniex_ChatTemplateGrammar chat_template_grammar; /* Optional auto-generated tool grammar */
+    uint32_t                   set_fields; /* geniex_SamplerField bits for fields set explicitly, 0 included */
 } geniex_SamplerConfig;
 
 /** LLM / VLM generation configuration (IMPROVED: support multiple images and audios) */
@@ -554,7 +594,8 @@ typedef struct {
     // Speculative decoding (llama_cpp only; ignored by qairt). Disabled when
     // spec_type is NULL/""/"none". One or comma-separated llama.cpp type names,
     // chained by llama.cpp's fixed priority:
-    //   draft models: "draft-mtp", "draft-eagle3", "draft-simple" (need spec_draft_model)
+    //   draft models: "draft-mtp", "draft-eagle3", "draft-simple", "draft-dflash",
+    //     "draft-dspark", "draft-dflash2", "draft-lilicorr" (need spec_draft_model)
     //   self-speculative (no draft model): "ngram-simple", "ngram-map-k",
     //     "ngram-map-k4v", "ngram-mod", "ngram-cache"
     const char* spec_type;         // speculative type(s), "" / "none" = disabled
@@ -571,6 +612,13 @@ typedef struct {
     // it explicitly -- GENIEX_POWER_MODE_BURST when the user hasn't asked
     // for a specific mode.
     geniex_PowerMode power_mode;
+
+    // GGUF loading (llama_cpp only; ignored by qairt). NULL / "" keeps the
+    // plugin's per-platform default. Values match llama.cpp's --load-mode,
+    // --lazy-mode and --no-repack.
+    const char* load_mode;  // "none", "mmap", "mlock", "mmap+mlock", "dio", "auto"
+    const char* lazy_mode;  // "off", "auto", "on" (on/auto need an mmap load mode)
+    bool        no_repack;  // disable CPU weight repacking (llama.cpp extra buffer types)
 } geniex_ModelConfig;
 
 /* ====================  LLM Handle  ======================================== */
@@ -657,6 +705,8 @@ typedef struct {
     int32_t          tool_call_count; /* Number of elements in `tool_calls` */
     const char*      tool_call_id;    /* "tool": id of the call this responds to (may be NULL) */
     const char*      tool_name;       /* "tool": name of the function that ran (may be NULL) */
+
+    const char* reasoning_content; /* Optional assistant thinking, separate from content (llama_cpp). */
 } geniex_LlmChatMessage;
 
 /** Input structure for applying chat template */
@@ -776,15 +826,21 @@ GENIEX_API int32_t geniex_llm_get_model_info(geniex_LLM* handle, geniex_LlmModel
 
 /* ====================  Forward Logits  =================================== */
 
-/** Input for a single non-autoregressive forward pass over pre-tokenized input.
+/** Input for a single non-autoregressive forward pass.
  *
- * The caller owns any special tokens (BOS/EOS); none are added automatically,
- * matching geniex_LlmGenerateInput's input_ids contract. */
+ * Provide either pre-tokenized input_ids or prompt_utf8. If input_ids is
+ * non-NULL and input_ids_count > 0 it is used and prompt_utf8 is ignored,
+ * matching geniex_LlmGenerateInput. Providing neither is invalid.
+ *
+ * With input_ids the caller owns any special tokens (BOS/EOS); none are added
+ * automatically. With prompt_utf8 the plugin tokenizes the text the same way
+ * geniex_llm_generate does, adding the model's special tokens. */
 typedef struct {
-    const int32_t* input_ids;       /** Pre-tokenized token IDs (non-NULL). */
-    int32_t        input_ids_count; /** Token count (>= 1). */
+    const int32_t* input_ids;       /** Pre-tokenized token IDs (optional if prompt_utf8 is set). */
+    int32_t        input_ids_count; /** Token count (>= 1 when input_ids is used). */
     bool           all_positions;   /** false: last token's row only. true: every position. */
     int32_t        top_n;           /** 0: full vocab per row. >0: keep only the top-N logits per row. */
+    const char*    prompt_utf8;     /** UTF-8 prompt to tokenize (optional, can be NULL). */
 } geniex_LlmForwardLogitsInput;
 
 /** Output of geniex_llm_forward_logits. Zero-initialized by the bridge before
@@ -797,7 +853,7 @@ typedef struct {
 typedef struct {
     float*   logits;     /** Caller frees with geniex_free. */
     int32_t* token_ids;  /** NULL when top_n == 0; else [n_rows, row_width]; caller frees with geniex_free. */
-    int32_t  n_rows;     /** all_positions ? input_ids_count : 1. */
+    int32_t  n_rows;     /** all_positions ? token count (input_ids_count, or the tokenized prompt length) : 1. */
     int32_t  row_width;  /** top_n > 0 ? min(top_n, vocab_size) : vocab_size. */
     int32_t  vocab_size; /** Full vocabulary size, regardless of top_n. */
 } geniex_LlmForwardLogitsOutput;
@@ -817,13 +873,14 @@ typedef struct {
  * all-positions output small (full vocab per row is hundreds of MB).
  *
  * @param handle[in]:  LLM handle.
- * @param input[in]:   Pre-tokenized input and the all_positions flag.
+ * @param input[in]:   Pre-tokenized input_ids or a prompt_utf8 string, and the all_positions flag.
  * @param output[out]: Filled-in logits buffer (caller frees output->logits with geniex_free).
  *
  * @return geniex_ErrorCode:
  *   - GENIEX_SUCCESS                              on success.
  *   - GENIEX_ERROR_COMMON_NOT_INITIALIZED         when handle is NULL / model not ready.
- *   - GENIEX_ERROR_COMMON_INVALID_INPUT           when input/output is NULL or input_ids is empty.
+ *   - GENIEX_ERROR_COMMON_INVALID_INPUT           when input/output is NULL or no input_ids / prompt_utf8 is set.
+ *   - GENIEX_ERROR_LLM_TOKENIZATION_FAILED        when prompt_utf8 cannot be tokenized or yields no tokens.
  *   - GENIEX_ERROR_COMMON_PARAM_NOT_SUPPORTED     when the plugin cannot produce logits.
  *   - GENIEX_ERROR_LLM_TOKENIZATION_CONTEXT_LENGTH when input_ids exceeds the max context length.
  */
@@ -894,6 +951,8 @@ typedef struct {
     int32_t          tool_call_count;  // number of elements in `tool_calls`
     const char*      tool_call_id;     // "tool": id of the call this responds to (may be NULL)
     const char*      tool_name;        // "tool": name of the function that ran (may be NULL)
+
+    const char* reasoning_content;  // Optional assistant thinking, separate from contents (llama_cpp).
 } geniex_VlmChatMessage;
 
 typedef struct geniex_VLM geniex_VLM; /* Opaque VLM handle */

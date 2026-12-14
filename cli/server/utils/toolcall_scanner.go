@@ -119,6 +119,7 @@ func NewToolCallScanner(types map[string]map[string]string) *ToolCallScanner {
 		newSpark25ToolCall(types),
 		newQwen3ToolCall(),
 		newQwen35ToolCall(),
+		newQwen35BareToolCall(),
 		newGptOssToolCall(),
 		newLFM2ToolCall(),
 		newJsonToolCall(),

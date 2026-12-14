@@ -119,7 +119,11 @@ func (d *HTTPDownloader) DownloadChunk(ctx context.Context, reqURL string, offse
 			default:
 			}
 			if retry > 0 {
-				time.Sleep(time.Duration(baseDelay) * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(time.Duration(baseDelay) * time.Millisecond):
+				}
 			}
 			resp.Reset()
 			if err := d.Client.Do(req, resp); err != nil {

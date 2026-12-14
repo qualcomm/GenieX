@@ -14,6 +14,7 @@
 #include "chat.h"
 #include "common.h"
 #include "htp_session.h"
+#include "liquid-decision.h"
 #include "logging.h"
 #include "params.h"
 #include "profiler.h"
@@ -37,7 +38,9 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
 
     const Device              device = classify_device(input->device_id, input->config.n_gpu_layers);
     const geniex_ModelConfig& config = input->config;
-    llama_model_params        mpar   = build_model_params(config, device);
+    auto                      built  = build_model_params(config, device);
+    if (!built) return GENIEX_ERROR_COMMON_INVALID_INPUT;
+    llama_model_params mpar = *built;
 
     // MoE override + null terminator; must outlive the load_from_file call below.
     llama_model_tensor_buft_override tensor_overrides[2];
@@ -63,6 +66,10 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
     if (!selection) {
         return GENIEX_ERROR_COMMON_INVALID_INPUT;
     }
+    // Same lifetime as selection: mpar.tensor_split points into it.
+    const Iq9NpuLayout iq9 = select_iq9_npu_devices(*selection, input->model_path);
+    if (!iq9.tensor_split.empty()) mpar.tensor_split = iq9.tensor_split.data();
+    if (iq9.no_host || (device == Device::NPU && sm8650_no_host(input->model_path))) mpar.no_host = true;
     apply_device_selection(mpar, *selection, device);
 
     // FIX: HTP backend patch
@@ -81,7 +88,12 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
     // needs its rollback snapshots and per-draft logits rows sized up front.
     std::optional<common_params_speculative> spar = build_speculative_params(config);
 
-    llama_context_params cpar = build_context_params(config, /*n_ctx_default=*/4096, device, spar ? &*spar : nullptr);
+    // NPU: reserve only the last logits row. With n_batch rows the logits alone take n_ubatch * n_vocab floats of the
+    // compute buffer (~970 MiB for Qwen3.5-4B at 1024), too large to map on IQ9. forward_logits chunks to fit.
+    const OutputReservation reservation =
+        device == Device::NPU ? OutputReservation::LastPerSequence : OutputReservation::Batch;
+    llama_context_params cpar =
+        build_context_params(config, /*n_ctx_default=*/4096, device, spar ? &*spar : nullptr, reservation);
     if (device == Device::GPU) {
         char arch[32] = {};
         llama_model_meta_val_str(this->model, "general.architecture", arch, sizeof(arch));
@@ -90,7 +102,11 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
             GENIEX_LOG_INFO("gpt-oss on GPU: flash attention enabled");
         }
     }
-    this->ctx = llama_init_from_model(this->model, cpar);
+    // Keep accelerator microbatch safety limits; only CPU defaults expand to
+    // hold an entire non-causal question. Explicit SDK limits remain honored.
+    configure_decision_context(this->model, cpar, config.n_batch <= 0, config.n_ubatch <= 0 && device == Device::CPU);
+    this->n_outputs_max = cpar.n_outputs_max;
+    this->ctx           = llama_init_from_model(this->model, cpar);
     if (!this->ctx) {
         return GENIEX_ERROR_COMMON_MODEL_LOAD;
     }
@@ -102,7 +118,9 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
         return tp_ret;
     }
 
-    warmup_context(this->model, this->ctx);
+    if (!warmup_with_ubatch_fallback(this->model, this->ctx, cpar, config, device, this->pools_)) {
+        return GENIEX_ERROR_COMMON_MODEL_LOAD;
+    }
 
     // Speculative decoding: optional, keyed on a non-empty spec_type ("none" also
     // disables). Failure is non-fatal — we log and fall back to plain decoding.
@@ -143,6 +161,9 @@ int32_t LlamaLlm::reset() {
     this->past_prompt_tokens.clear();
 
     llama_memory_clear(llama_get_memory(this->ctx), /*clear data=*/true);
+    if (this->draft_ctx) {
+        llama_memory_clear(llama_get_memory(this->draft_ctx), /*clear data=*/true);
+    }
 
     return GENIEX_SUCCESS;
 }
@@ -196,6 +217,7 @@ int32_t LlamaLlm::apply_chat_template(
         msg.role = src.role;
         // An assistant turn that only issues tool calls carries no content.
         if (src.content) msg.content = src.content;
+        if (src.reasoning_content) msg.reasoning_content = src.reasoning_content;
         apply_tool_fields(msg, src.tool_calls, src.tool_call_count, src.tool_call_id, src.tool_name);
         common_messages.push_back(std::move(msg));
     }
@@ -240,6 +262,9 @@ int32_t LlamaLlm::apply_chat_template(
 int32_t LlamaLlm::generate(const geniex_LlmGenerateInput* input, geniex_LlmGenerateOutput* output) {
     // Validate input
     if (!input) return GENIEX_ERROR_COMMON_INVALID_INPUT;
+    if (!this->ctx) return GENIEX_ERROR_COMMON_NOT_INITIALIZED;
+    // Autoregressive sampling requires persistent sequence state.
+    if (!llama_get_memory(this->ctx)) return GENIEX_ERROR_COMMON_PARAM_NOT_SUPPORTED;
 
     bool has_input_embd  = input->input_embd != nullptr && input->input_embd_count > 0;
     bool has_input_ids   = input->input_ids != nullptr && input->input_ids_count > 0;
@@ -326,7 +351,8 @@ int32_t LlamaLlm::generate(const geniex_LlmGenerateInput* input, geniex_LlmGener
             if (match_len < this->n_past_global - this->n_past) {
                 GENIEX_LOG_WARN("prefix match: matched prefix is outside the cache; resetting state");
                 this->reset();
-            } else if (!llama_memory_seq_rm(mem, 0, match_len, -1)) {
+            } else if (!llama_memory_seq_rm(mem, 0, match_len, -1) ||
+                       (this->draft_ctx && !llama_memory_seq_rm(llama_get_memory(this->draft_ctx), 0, match_len, -1))) {
                 GENIEX_LOG_WARN("prefix match: rollback to token {} failed; resetting state", match_len);
                 this->reset();
             } else {
@@ -471,6 +497,7 @@ int32_t LlamaLlm::generate(const geniex_LlmGenerateInput* input, geniex_LlmGener
 
     profiler.prompt_end();
     profiler.update_prompt_tokens(prompt_len - this->n_past_global);
+    profiler.update_total_prompt_tokens(prompt_len);
     profiler.decode_start();
 
     // Process output
@@ -579,23 +606,44 @@ int32_t LlamaLlm::get_model_info(geniex_LlmModelInfo* output) {
 int32_t LlamaLlm::forward_logits(const geniex_LlmForwardLogitsInput* input, geniex_LlmForwardLogitsOutput* output) {
     if (!this->ctx || !this->model) return GENIEX_ERROR_COMMON_NOT_INITIALIZED;
     if (!input || !output) return GENIEX_ERROR_COMMON_INVALID_INPUT;
-    if (!input->input_ids || input->input_ids_count <= 0) return GENIEX_ERROR_COMMON_INVALID_INPUT;
+    const bool has_input_ids   = input->input_ids != nullptr && input->input_ids_count > 0;
+    const bool has_prompt_utf8 = input->prompt_utf8 != nullptr;
+    if (!has_input_ids && !has_prompt_utf8) return GENIEX_ERROR_COMMON_INVALID_INPUT;
+    const bool cacheless = !llama_get_memory(this->ctx);
+    if (cacheless && input->all_positions) return GENIEX_ERROR_COMMON_PARAM_NOT_SUPPORTED;
 
     const llama_vocab* vocab   = llama_model_get_vocab(this->model);
     const int          n_vocab = llama_vocab_n_tokens(vocab);
     const int          n_ctx   = llama_n_ctx(this->ctx);
     const int          n_batch = llama_n_batch(this->ctx);
-    const int          n_tok   = input->input_ids_count;
+
+    std::vector<llama_token> tokens;
+    if (has_input_ids) {
+        tokens.assign(input->input_ids, input->input_ids + input->input_ids_count);
+    } else {
+        try {
+            tokens = common_tokenize(vocab, std::string(input->prompt_utf8), true, true);
+        } catch (const std::exception& e) {
+            return GENIEX_ERROR_LLM_TOKENIZATION_FAILED;
+        }
+        if (tokens.empty()) return GENIEX_ERROR_LLM_TOKENIZATION_FAILED;
+    }
+    const int n_tok = static_cast<int>(tokens.size());
 
     for (int i = 0; i < n_tok; i++) {
-        if (input->input_ids[i] < 0 || input->input_ids[i] >= n_vocab) {
-            GENIEX_LOG_ERROR("forward_logits: token ID out of range: {}", input->input_ids[i]);
+        if (tokens[i] < 0 || tokens[i] >= n_vocab) {
+            GENIEX_LOG_ERROR("forward_logits: token ID out of range: {}", tokens[i]);
             return GENIEX_ERROR_COMMON_INVALID_INPUT;
         }
     }
     if (n_tok > n_ctx) {
         GENIEX_LOG_WARN("forward_logits: input ({}) exceeds context length ({})", n_tok, n_ctx);
         return GENIEX_ERROR_LLM_TOKENIZATION_CONTEXT_LENGTH;
+    }
+
+    if (cacheless && (n_tok > n_batch || n_tok > static_cast<int>(llama_n_ubatch(this->ctx)))) {
+        GENIEX_LOG_WARN("forward_logits: cache-less input must fit one physical batch; try --compute cpu");
+        return GENIEX_ERROR_COMMON_PARAM_NOT_SUPPORTED;
     }
 
     // Fresh KV in, clean KV out: result depends only on input_ids and
@@ -606,14 +654,17 @@ int32_t LlamaLlm::forward_logits(const geniex_LlmForwardLogitsInput* input, geni
     std::vector<float> all_logits;
     all_logits.reserve(static_cast<size_t>(all_positions ? n_tok : 1) * n_vocab);
 
+    // Every position is an output row, so a chunk must fit the context's reserved rows.
+    const int chunk = all_positions && this->n_outputs_max > 0 ? std::min<int>(n_batch, this->n_outputs_max) : n_batch;
+
     int32_t     rc    = GENIEX_SUCCESS;
-    llama_batch batch = llama_batch_init(n_batch, 0, 1);
-    for (int start = 0; start < n_tok; start += n_batch) {
-        const int n    = std::min(n_batch, n_tok - start);
+    llama_batch batch = llama_batch_init(chunk, 0, 1);
+    for (int start = 0; start < n_tok; start += chunk) {
+        const int n    = std::min(chunk, n_tok - start);
         batch.n_tokens = n;
         for (int j = 0; j < n; j++) {
             const int abs_pos  = start + j;
-            batch.token[j]     = input->input_ids[abs_pos];
+            batch.token[j]     = tokens[abs_pos];
             batch.pos[j]       = abs_pos;
             batch.n_seq_id[j]  = 1;
             batch.seq_id[j][0] = 0;
@@ -664,6 +715,14 @@ int32_t LlamaLlm::decide(const geniex_DecideInput* input, geniex_DecideOutput* o
     DecisionPrepared prepared;
     int32_t          rc = prepare_decision(this->model, input, &prepared);
     if (rc != GENIEX_SUCCESS) return rc;
+    if (is_liquid_decision(prepared.type)) {
+        this->reset();
+        struct ResetGuard {
+            LlamaLlm* self;
+            ~ResetGuard() { self->reset(); }
+        } reset_guard{this};
+        return evaluate_liquid_decision(this->ctx, prepared, output);
+    }
     const llama_vocab* vocab = llama_model_get_vocab(this->model);
 
     // Decision codes must map to distinct single tokens in the model vocabulary.
@@ -834,6 +893,12 @@ int32_t LlamaLlm::decode_speculative(const geniex_GenerationConfig& cfg, const s
         common_speculative_draft(this->spec);
         draft_n_total += (int64_t)draft.size();
 
+        // Drafting wrote unverified positions into the drafter's KV. Replay
+        // the verification batch from the same committed prefix as the target.
+        if (mem_dft) {
+            llama_memory_seq_rm(mem_dft, seq_id, this->n_past, -1);
+        }
+
         // Verification batch: [id_last, draft0, draft1, ...], all needing logits.
         batch.clear();
         llama_pos pos = this->n_past;
@@ -926,10 +991,15 @@ void LlamaLlm::teardown_speculative() {
 
 int32_t LlamaLlm::setup_speculative(
     const geniex_ModelConfig& config, Device device, const char* device_id, common_params_speculative& spar) {
-    const bool needs_draft = std::any_of(spar.types.begin(), spar.types.end(), [](common_speculative_type t) {
-        return t == COMMON_SPECULATIVE_TYPE_DRAFT_MTP || t == COMMON_SPECULATIVE_TYPE_DRAFT_EAGLE3 ||
-               t == COMMON_SPECULATIVE_TYPE_DRAFT_SIMPLE;
+    const bool block_draft = std::any_of(spar.types.begin(), spar.types.end(), [](common_speculative_type t) {
+        return t == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH || t == COMMON_SPECULATIVE_TYPE_DRAFT_DSPARK ||
+               t == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2 || t == COMMON_SPECULATIVE_TYPE_DRAFT_LILICORR;
     });
+    const bool needs_draft =
+        block_draft || std::any_of(spar.types.begin(), spar.types.end(), [](common_speculative_type t) {
+            return t == COMMON_SPECULATIVE_TYPE_DRAFT_MTP || t == COMMON_SPECULATIVE_TYPE_DRAFT_EAGLE3 ||
+                   t == COMMON_SPECULATIVE_TYPE_DRAFT_SIMPLE;
+        });
     const bool is_mtp =
         std::find(spar.types.begin(), spar.types.end(), COMMON_SPECULATIVE_TYPE_DRAFT_MTP) != spar.types.end();
 
@@ -942,8 +1012,11 @@ int32_t LlamaLlm::setup_speculative(
             return GENIEX_ERROR_COMMON_INVALID_INPUT;
         }
 
-        llama_model_params dmpar     = build_model_params(config, device);
-        auto               selection = resolve_devices(device_id);
+        auto built = build_model_params(config, device);
+        if (!built) return GENIEX_ERROR_COMMON_INVALID_INPUT;
+        llama_model_params dmpar = *built;
+        dmpar.load_mtp           = is_mtp;
+        auto selection           = resolve_devices(device_id);
         if (selection) {
             apply_device_selection(dmpar, *selection, device);
         }
@@ -956,7 +1029,7 @@ int32_t LlamaLlm::setup_speculative(
 
         // Mirrors common_base_params_to_speculative: the draft context inherits
         // the target's params verbatim; only the MTP wiring, the disabled
-        // rollback and the single-output limits differ.
+        // rollback and the output limits differ.
         llama_context_params dcpar = build_context_params(config, /*n_ctx_default=*/4096, device);
         if (is_mtp) {
             dcpar.ctx_type = LLAMA_CONTEXT_TYPE_MTP;
@@ -965,6 +1038,13 @@ int32_t LlamaLlm::setup_speculative(
         dcpar.n_rs_seq              = 0;
         dcpar.n_outputs_max         = dcpar.n_seq_max;
         dcpar.n_outputs_max_per_seq = 1;
+        // DFlash-family drafts decode the anchor and n_max masked positions in one pass (as llama.cpp's
+        // common_base_params_to_speculative sizes them).
+        if (block_draft) {
+            const uint32_t per_seq = std::max(1, spar.draft.n_max + 1);
+            dcpar.n_outputs_max    = dcpar.n_seq_max * per_seq;
+            if (spar.draft.backend_sampling) dcpar.n_outputs_max_per_seq = per_seq;
+        }
 
         this->draft_ctx = llama_init_from_model(this->draft_model, dcpar);
         if (!this->draft_ctx) {
@@ -978,6 +1058,13 @@ int32_t LlamaLlm::setup_speculative(
     if (!this->spec) {
         GENIEX_LOG_ERROR("failed to initialize speculative context");
         return GENIEX_ERROR_COMMON_MODEL_LOAD;
+    }
+
+    // Probe the draft context like llama-server does. Must run after common_speculative_init, which
+    // changes the draft graph shape (MTP nextn embeddings); otherwise the first draft step pays the
+    // HTP graph rebuild (~2 s on gemma-4-26B) inside the decode window.
+    if (this->draft_ctx) {
+        common_context_can_seq_rm(this->draft_ctx);
     }
 
     GENIEX_LOG_INFO("speculative decoding enabled: type={}, n_max={}", config.spec_type, this->spec_n_max);

@@ -45,7 +45,7 @@ def _run_multi_turn(llm) -> list[str]:
     history: list[dict] = [{'role': 'system', 'content': 'Answer in one short sentence.'}]
     replies: list[str] = []
     for user in [
-        'My name is Alice and I am 30 years old. Just acknowledge.',
+        'My name is Alice and I am 30 years old. Remember it and reply with just OK.',
         'What is my name?',
     ]:
         history.append({'role': 'user', 'content': user})
@@ -221,6 +221,22 @@ def test_llm_generate_input_embd_not_supported(qairt_llm_paths, device_map):
         with pytest.raises(geniex.GenieXError) as excinfo:
             llm.generate(input_embd=[0.0, 0.0], input_embd_dim=2, max_new_tokens=1)
         assert excinfo.value.code == GENIEX_ERROR_COMMON_PARAM_NOT_SUPPORTED
+
+
+@pytest.mark.llm
+@pytest.mark.parametrize('device_map', ['npu'])
+def test_llm_forward_logits_prompt(qairt_llm_paths, device_map):
+    prompt = 'The capital of France is'
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        _LLM.id,
+        device_map=device_map,
+    ) as llm:
+        n_prompt = llm.generate(prompt, max_new_tokens=1, temperature=GREEDY_TEMPERATURE, seed=0).profile.prompt_tokens
+        rows = llm.forward_logits(prompt=prompt, all_positions=True, top_n=1)
+        last = llm.forward_logits(prompt=prompt)
+    assert len(rows) == n_prompt
+    assert len(last) == 1
+    assert max(range(len(last[0])), key=last[0].__getitem__) == rows[-1][0][0]
 
 
 @pytest.mark.llm

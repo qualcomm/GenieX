@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import platform
 import random
 import re
@@ -40,6 +41,9 @@ GENIEX_ERROR_VLM_IMAGE_LOAD = -201001
 _LLM = primary('llama_cpp_llm')
 _VLM = primary('llama_cpp_vlm')
 _MTP_TARGET = primary('llama_cpp_mtp_target')
+_MTP_QWEN35 = primary('llama_cpp_mtp_qwen35')
+_DSPARK_TARGET = primary('llama_cpp_dspark_target')
+_DSPARK_DRAFT = primary('llama_cpp_dspark_draft')
 _LLM_MATRIX = matrix('llama_cpp_llm')
 _VLM_MATRIX = matrix('llama_cpp_vlm')
 # Scored against a cpu reference run of the primary model, so not matrix-driven.
@@ -63,7 +67,7 @@ def _run_multi_turn(llm) -> list[str]:
     history: list[dict] = [{'role': 'system', 'content': 'Answer in one short sentence.'}]
     replies: list[str] = []
     for user in [
-        'My name is Alice and I am 30 years old. Just acknowledge.',
+        'My name is Alice and I am 30 years old. Remember it and reply with just OK.',
         'What is my name?',
     ]:
         history.append({'role': 'user', 'content': user})
@@ -128,6 +132,8 @@ def test_llm_prefix_cache(cached, device_map):
     # Reusing the exact prompt must re-evaluate its last token for fresh logits.
     assert same[1].profile.prompt_tokens == 1
     assert same[2].profile.prompt_tokens == 1
+    # The reused prefix still counts toward the full prompt.
+    assert all(out.profile.total_prompt_tokens == prompt_tokens for out in same)
     first_tokens, second_tokens, third_tokens = (out.profile.prompt_tokens for out in rollback)
     assert first_tokens > second_tokens > third_tokens > 0, (
         'expected full prefill, partial rollback, then reuse of the second prompt prefix; '
@@ -275,6 +281,10 @@ def test_vlm_generate(cached, model, test_image, quality_image, device_map):
     assert out1.profile.prompt_tokens > 0
     assert isinstance(out2, geniex.GenerateOutput)
     assert out2.profile.prompt_tokens > 0
+    # Turn 2 reuses turn 1's prompt and reply, so only the increment is evaluated.
+    assert out2.profile.total_prompt_tokens == (
+        out1.profile.total_prompt_tokens + out1.profile.generated_tokens + out2.profile.prompt_tokens
+    )
 
 
 @pytest.mark.vlm
@@ -421,6 +431,26 @@ def test_llm_generate_input_embd(llama_cpp_llm_paths, device_map):
 
 
 @pytest.mark.llm
+@pytest.mark.parametrize('device_map', ['cpu'])
+def test_llm_forward_logits_prompt(llama_cpp_llm_paths, device_map):
+    prompt = 'The capital of France is'
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        _LLM.id,
+        precision=_LLM.precision,
+        device_map=device_map,
+    ) as llm:
+        n_prompt = llm.generate(prompt, max_new_tokens=1, temperature=GREEDY_TEMPERATURE, seed=0).profile.prompt_tokens
+        rows = llm.forward_logits(prompt=prompt, all_positions=True)
+        last = llm.forward_logits(prompt=prompt)
+        with pytest.raises(ValueError):
+            llm.forward_logits()
+    assert len(rows) == n_prompt
+    assert len(last) == 1
+    assert len(last[0]) == len(rows[0])
+    assert last[0] == pytest.approx(rows[-1], abs=1e-3)
+
+
+@pytest.mark.llm
 @pytest.mark.nightly
 @pytest.mark.parametrize('device_map', ['npu'])
 @pytest.mark.skipif(_IS_QCS9075M, reason='draft-mtp not yet supported upstream on QCS9075M / HTP')
@@ -440,6 +470,98 @@ def test_mtp_multi_turn(llama_cpp_mtp_paths, device_map):
     assert (
         'alice' in replies[-1].lower()
     ), f'device_map={device_map!r} expected reply to recall "Alice", got={replies[-1]!r}'
+
+
+@pytest.mark.llm
+@pytest.mark.nightly
+def test_dspark_generation(llama_cpp_dspark_paths):
+    target_path = llama_cpp_dspark_paths['target'].model_path
+    draft_path = llama_cpp_dspark_paths['draft'].model_path
+    prompt = 'The capital of France is'
+    generation = dict(
+        max_new_tokens=32,
+        temperature=GREEDY_TEMPERATURE,
+        seed=LLM_QUALITY_SEED,
+    )
+
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        target_path,
+        model_name=_DSPARK_TARGET.id,
+        device_map='llama_cpp:cpu',
+    ) as plain:
+        expected = plain.generate(prompt, **generation).text
+
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        target_path,
+        model_name=_DSPARK_TARGET.id,
+        device_map='llama_cpp:cpu',
+        spec_type='draft-dspark',
+        spec_draft_model=draft_path,
+        spec_n_max=15,
+    ) as llm:
+        out = llm.generate(prompt, **generation)
+
+    assert out.profile.draft_n_total > 0, 'DSpark was not active'
+    assert out.text == expected, 'DSpark output differs from plain greedy decoding'
+
+
+@pytest.mark.llm
+@pytest.mark.parametrize('device_map', _MTP_QWEN35.devices)
+@pytest.mark.parametrize('scenario', ['reset', 'identical', 'edit', 'replace'])
+def test_mtp_qwen35_cache_lifecycle(cached, device_map, scenario):
+    # Qwen3.5 keeps its MTP head in nextn.* tensors and has a separate drafter
+    # KV cache. Gemma's shared-cache MTP path does not exercise these contracts.
+    if device_map == 'npu' and _IS_QCS9075M:
+        pytest.skip('draft-mtp not yet supported upstream on QCS9075M / HTP')
+    model_path = os.environ.get('GENIEX_TEST_MTP_MODEL') or cached(_MTP_QWEN35).model_path
+    config = dict(
+        model_name=_MTP_QWEN35.id,
+        device_map=f'llama_cpp:{device_map}',
+        n_ctx=512,
+        n_batch=128,
+        n_ubatch=128,
+        n_threads=4,
+    )
+    questions = {
+        'reset': 'Count from one to ten, separated by commas.',
+        'identical': 'Count from one to ten, separated by commas.',
+        'edit': 'Count from one to eight, separated by commas.',
+        'replace': 'What is two plus two?',
+    }
+    with geniex.AutoModelForCausalLM.from_pretrained(model_path, spec_type='none', **config) as plain:
+        prompts = [
+            plain.tokenizer.apply_chat_template(
+                [
+                    {'role': 'system', 'content': 'Answer briefly without explaining.'},
+                    {'role': 'user', 'content': question},
+                ],
+                tokenize=False,
+                add_generation_prompt=True,
+                enable_thinking=False,
+            )
+            for question in ['Count from one to ten, separated by commas.', questions[scenario]]
+        ]
+        expected = []
+        for prompt in prompts:
+            plain.reset()
+            expected.append(plain.generate(prompt, temperature=GREEDY_TEMPERATURE, max_new_tokens=64).text)
+
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        model_path,
+        spec_type='draft-mtp',
+        spec_draft_model=model_path,
+        spec_n_max=3,
+        **config,
+    ) as llm:
+        for index, prompt in enumerate(prompts):
+            if scenario == 'reset':
+                llm.reset()
+            out = llm.generate(prompt, temperature=GREEDY_TEMPERATURE, max_new_tokens=64)
+            assert out.text, f'{scenario}: empty completion on call {index + 1}'
+            # Setup silently falls back to plain decoding on error. Require
+            # actual drafting so a disabled MTP path cannot make this pass.
+            assert out.profile.draft_n_total > 0, f'{scenario}: MTP was not active'
+            assert out.text == expected[index], f'{scenario}: call {index + 1} differs from a clean plain decode'
 
 
 _MEDIA_MARKER = '<__media__>'
@@ -506,6 +628,57 @@ def test_chat_template(llama_cpp_llm_paths, device_map):
     # (Gemma 4, Mistral, Cohere) dropped the tool result from the prompt entirely.
     assert 'MAGIC_SUNNY_42' in after, f'tool response missing from the prompt: {after!r}'
     assert len(after) > len(from_list), 'adding a tool round trip did not grow the prompt'
+
+
+@pytest.mark.llm
+@pytest.mark.parametrize('device_map', ['cpu'])
+def test_qwen35_reasoning_content(geniex_session, cached, device_map):
+    model_path = os.environ.get('GENIEX_TEST_MTP_MODEL') or cached(_MTP_QWEN35).model_path
+    reasoning = 'The user wants the weather in Paris. I should call get_weather.'
+    assistant = {
+        'role': 'assistant',
+        'content': '',
+        'reasoning_content': reasoning,
+        'tool_calls': [
+            {
+                'id': 'call_1',
+                'type': 'function',
+                'function': {'name': 'get_weather', 'arguments': '{"city":"Paris"}'},
+            }
+        ],
+    }
+    messages = [
+        {'role': 'user', 'content': 'What is the weather in Paris?'},
+        assistant,
+        {'role': 'tool', 'tool_call_id': 'call_1', 'content': 'Sunny, 18 C.'},
+    ]
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        model_path, model_name=_MTP_QWEN35.id, device_map=f'llama_cpp:{device_map}'
+    ) as llm:
+
+        def render(history):
+            return llm.tokenizer.apply_chat_template(
+                history, tokenize=False, add_generation_prompt=True, enable_thinking=True, tools=[_WEATHER_TOOL]
+            )
+
+        separate = render(messages)
+        without_reasoning = {k: v for k, v in assistant.items() if k != 'reasoning_content'}
+        omitted = render([messages[0], without_reasoning, messages[2]])
+        inline = render(
+            [
+                messages[0],
+                {**without_reasoning, 'content': f'<think>\n{reasoning}\n</think>\n\n'},
+                messages[2],
+            ]
+        )
+        next_user = render([*messages, {'role': 'user', 'content': 'Thanks.'}])
+
+    assert reasoning in separate, 'assistant reasoning was dropped before reaching the template'
+    assert separate == inline, 'separate reasoning must reconstruct the same prompt as inline thinking'
+    assert separate != omitted
+    assert 'Sunny, 18 C.' in separate
+    # The template intentionally discards thinking from turns before the latest user message.
+    assert reasoning not in next_user
 
 
 @pytest.mark.llm

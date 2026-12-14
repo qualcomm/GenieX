@@ -12,7 +12,7 @@
  *
  * Memory convention (mirrors geniex.h):
  *   - All output char* fields are heap-allocated; free them with geniex_free().
- *   - Dedicated _free helpers (geniex_model_paths_free, geniex_model_list_free)
+ *   - Dedicated _free helpers (geniex_model_paths_free, geniex_model_list_detailed_free, ...)
  *     free their members and zero the struct.
  *   - Input pointers are caller-owned and never freed by this library.
  *
@@ -41,7 +41,7 @@ extern "C" {
  *
  * Calling this function more than once per process is a programmer error;
  * a warning is logged via geniex_set_log and
- * GENIEX_ERROR_COMMON_INVALID_INPUT is returned. The first successful
+ * GENIEX_ERROR_COMMON_ALREADY_INITIALIZED is returned. The first successful
  * call is authoritative.
  *
  * HuggingFace tokens are a per-pull concern — see
@@ -219,8 +219,8 @@ typedef enum {
      * Docker Registry HTTP API V2 — e.g. models published under
      * https://hub.docker.com/u/ai (`ai/gemma3`, `ai/smollm2`, ...).
      * GENIEX_HUB_AUTO also resolves here when `model_name` carries an
-     * explicit `docker.io/`, `index.docker.io/`, or
-     * `https://hub.docker.com/r/` prefix.
+     * explicit `docker.io/`, `index.docker.io/`, or `registry-1.docker.io/`
+     * prefix.
      */
     GENIEX_HUB_DOCKER = 5,
     /**
@@ -275,7 +275,7 @@ typedef struct {
      * or not a recognised version.
      */
     uint32_t    struct_size;
-    const char* model_name; /**< "org/repo" or short alias                    */
+    const char* model_name; /**< "org/repo"                                   */
     /**
      * Quantization filter for HuggingFace / AI Hub pulls. When set only
      * that quant is fetched; NULL pulls every quant the repo publishes.
@@ -310,8 +310,7 @@ typedef struct {
      * `hub == GENIEX_HUB_AUTO` resolves to AI Hub. If NULL and `model_name`
      * is `qualcomm/<repo>` or `qai-hub-models/<repo>`, `<repo>` is used as
      * the display_name; otherwise the caller must set this. `model_name`
-     * still names the on-disk directory ("org/repo" shape), matching the
-     * Go CLI's storedName/displayName split.
+     * still names the on-disk directory ("org/repo" shape).
      */
     const char*                 display_name;
     geniex_download_progress_cb on_progress; /**< NULL to suppress progress reporting           */
@@ -387,34 +386,23 @@ GENIEX_API int32_t geniex_model_query(const geniex_ModelPullInput* input, geniex
 GENIEX_API void geniex_model_query_free(geniex_ModelQueryOutput* out);
 
 /* ============================================================
- *  Platform alias resolution
+ *  Hub resolution
  * ============================================================ */
-
-/**
- * @brief Resolve a short alias to its canonical "org/repo[:quant]" name.
- *
- * Example: "qwen3" → "ggml-org/Qwen3-1.7B-GGUF:Q4_K_M"
- *
- * @param alias         Short model name.
- * @param out_full_name Set to a heap-allocated string on success.
- *                      Free with geniex_free().
- * @return GENIEX_SUCCESS if resolved, GENIEX_ERROR_COMMON_INVALID_INPUT if unknown alias.
- */
-GENIEX_API int32_t geniex_model_resolve_alias(const char* alias, char** out_full_name);
 
 /**
  * @brief Resolve the hub a pull/query would actually use for @p model_name.
  *
  * An explicit @p hub_in other than GENIEX_HUB_AUTO is returned unchanged.
  * GENIEX_HUB_AUTO resolves to GENIEX_HUB_DOCKER when @p model_name carries a
- * Docker Hub prefix (`docker.io/`, `index.docker.io/`,
- * `https://hub.docker.com/r/`, …); otherwise it stays GENIEX_HUB_AUTO.
+ * Docker Hub prefix (`docker.io/`, `index.docker.io/`, `registry-1.docker.io/`)
+ * and to GENIEX_HUB_AIHUB when it names an AI Hub org (`qualcomm/…`,
+ * `ai-hub-models/…`, or a bare model name); otherwise it stays GENIEX_HUB_AUTO.
  *
  * Lets a binding branch on the effective hub — e.g. skip the GGUF precision
  * picker for Docker Hub, whose `:<tag>` is a registry reference, not a quant —
- * without duplicating the prefix table the SDK owns. No network I/O.
+ * without duplicating the routing tables the SDK owns. No network I/O.
  *
- * @param model_name  "org/repo", a short alias, or a prefixed reference.
+ * @param model_name  "org/repo" or a prefixed reference.
  * @param hub_in      The caller's requested hub (GENIEX_HUB_AUTO to auto-detect).
  * @param out_hub     Set to the effective hub on success.
  * @return GENIEX_SUCCESS, or GENIEX_ERROR_COMMON_INVALID_INPUT if
@@ -467,9 +455,10 @@ GENIEX_API void geniex_model_list_chipsets_free(geniex_ChipsetList* out);
  *
  * When `offline` is 0, the raw id is then resolved to the AI Hub reference
  * device name (e.g. "Snapdragon X Elite CRD") — the same name
- * geniex_model_list_chipsets surfaces and the picker stores — by reading
- * platform.json (24h on-disk cache), so that call may hit the network; it falls
- * back to the raw id when the catalogue is unavailable or has no entry for it.
+ * geniex_model_list_chipsets surfaces and the picker stores — from the cached
+ * platform.json at any age. Only when no cache exists does it fetch the file,
+ * bounded to 8 s; it falls back to the raw id when the catalogue is unavailable
+ * or has no entry for it.
  * Pass a non-zero `offline` to skip that translation entirely and return the
  * raw canonical id from a purely local probe (never touches the network).
  *

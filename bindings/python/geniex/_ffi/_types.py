@@ -36,6 +36,7 @@ class geniex_ProfileData(Structure):
         ('prompt_time', c_int64),
         ('decode_time', c_int64),
         ('prompt_tokens', c_int64),
+        ('total_prompt_tokens', c_int64),
         ('generated_tokens', c_int64),
         ('prefill_speed', c_double),
         ('decoding_speed', c_double),
@@ -103,7 +104,21 @@ class geniex_SamplerConfig(Structure):
         ('grammar_string', c_char_p),
         ('ignore_eos', c_bool),
         ('chat_template_grammar', geniex_ChatTemplateGrammar),
+        ('set_fields', c_uint32),
     ]
+
+
+# geniex_SamplerField bits, keyed by geniex_SamplerConfig field name.
+GENIEX_SAMPLER_FIELDS = {
+    'temperature': 1 << 0,
+    'top_p': 1 << 1,
+    'top_k': 1 << 2,
+    'min_p': 1 << 3,
+    'repetition_penalty': 1 << 4,
+    'presence_penalty': 1 << 5,
+    'frequency_penalty': 1 << 6,
+    'seed': 1 << 7,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -148,6 +163,17 @@ class geniex_ModelConfig(Structure):
         ('spec_n_min', c_int32),
         ('spec_p_min', c_float),
         ('power_mode', c_uint32),
+        ('load_mode', c_char_p),
+        ('lazy_mode', c_char_p),
+        ('no_repack', c_bool),
+    ]
+
+
+class geniex_LlamaCppHexagonConfig(Structure):
+    _fields_ = [
+        ('mm_select', c_int32),
+        ('mm_fwht', c_int32),
+        ('fa_select', c_int32),
     ]
 
 
@@ -223,6 +249,7 @@ class geniex_LlmForwardLogitsInput(Structure):
         ('input_ids_count', c_int32),
         ('all_positions', c_bool),
         ('top_n', c_int32),  # 0: full vocab per row. >0: keep only the top-N logits per row.
+        ('prompt_utf8', c_char_p),
     ]
 
 
@@ -288,6 +315,7 @@ class geniex_LlmChatMessage(Structure):
         ('tool_call_count', c_int32),
         ('tool_call_id', c_char_p),
         ('tool_name', c_char_p),
+        ('reasoning_content', c_char_p),
     ]
 
 
@@ -330,6 +358,7 @@ class geniex_VlmChatMessage(Structure):
         ('tool_call_count', c_int32),
         ('tool_call_id', c_char_p),
         ('tool_name', c_char_p),
+        ('reasoning_content', c_char_p),
     ]
 
 

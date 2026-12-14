@@ -33,6 +33,7 @@ var (
 	// disableStream *bool // reuse in run.go
 	ngl            int32
 	nctx           int32
+	batch          int32
 	ubatch         int32
 	maxTokens      int32
 	stop           []string
@@ -54,6 +55,9 @@ var (
 	draftMin       int32
 	draftPMin      float32
 	powerMode      string
+	loadMode       string
+	lazyMode       string
+	noRepack       bool
 
 	// sampler config
 	temperature       float32
@@ -88,10 +92,15 @@ var (
 	modelLoadFlags = func() *pflag.FlagSet {
 		modelLoadFlags := pflag.NewFlagSet("Model Loading", pflag.ExitOnError)
 		modelLoadFlags.SortFlags = false
-		modelLoadFlags.StringVarP(&computeUnit, "compute", "c", "", "compute unit to run on: cpu, gpu, npu, hybrid, or an explicit device list like HTP0,HTP1,HTP2,HTP3 (llama_cpp only) (default: npu)")
+		modelLoadFlags.StringVarP(&computeUnit, "compute", "c", "", "compute unit to run on: cpu, gpu, npu, hybrid, or an explicit device list like HTP0,HTP1,HTP2,HTP3 (llama_cpp only) (default: npu; cpu in the CPU-only build)")
 		modelLoadFlags.Int32VarP(&ngl, "ngl", "n", -1, "number of layers to offload to gpu/npu, -1 = all (llama_cpp only)")
 		modelLoadFlags.Int32VarP(&nctx, "nctx", "", 4096, "context window size; raise to extend context (llama_cpp only)")
+		modelLoadFlags.Int32Var(&batch, "batch", 0, "logical batch size; 0 = SDK default (llama_cpp only)")
+		modelLoadFlags.Int32Var(&ubatch, "ubatch", 0, "physical batch size; 0 = SDK default (llama_cpp only)")
 		modelLoadFlags.StringVarP(&powerMode, "power-mode", "", "", "HTP power/clock-management mode: low_power_saver, power_saver, high_power_saver, low_balanced, balanced, high_performance, sustained_high_performance, burst (default: burst)")
+		modelLoadFlags.StringVar(&loadMode, "load-mode", "", "GGUF load mode: none, mmap, mlock, mmap+mlock, dio, auto (default: mmap on Linux CPU, none elsewhere) (llama_cpp only)")
+		modelLoadFlags.StringVar(&lazyMode, "lazy-mode", "", "read per-layer embedding rows from disk on demand: off, auto, on; on/auto need an mmap load mode (default: auto) (llama_cpp only)")
+		modelLoadFlags.BoolVar(&noRepack, "no-repack", false, "disable CPU weight repacking so weights stay in the mapped file (llama_cpp only)")
 		return modelLoadFlags
 	}()
 	llmFlags = func() *pflag.FlagSet {
@@ -110,7 +119,7 @@ var (
 		llmFlags.StringVarP(&embdFile, "embd-file", "", "", "path to a raw flat float32 embedding file, row-major [n_rows, embd-dim] (llama_cpp, or qairt bundles with an input_embeds first shard)")
 		llmFlags.Int32VarP(&embdDim, "embd-dim", "", 0, "embedding row width for --embd-file; required when --embd-file is set (llama_cpp, or qairt bundles with an input_embeds first shard)")
 		llmFlags.BoolVarP(&slidingWindow, "sliding-window", "", false, "evict oldest context on overflow instead of erroring (qairt only)")
-		llmFlags.StringVarP(&specType, "spec-type", "", "", "speculative decoding type(s), comma-separated: draft-mtp,draft-eagle3,draft-simple,ngram-simple,ngram-map-k,ngram-map-k4v,ngram-mod,ngram-cache (llama_cpp only)")
+		llmFlags.StringVarP(&specType, "spec-type", "", "", "speculative decoding type(s), comma-separated: draft-mtp,draft-eagle3,draft-simple,draft-dflash,draft-dspark,draft-dflash2,draft-lilicorr,ngram-simple,ngram-map-k,ngram-map-k4v,ngram-mod,ngram-cache (llama_cpp only)")
 		llmFlags.StringVarP(&draftModel, "draft-model", "", "", "draft/MTP model for draft-* spec types: catalogue name or local GGUF path (llama_cpp only)")
 		llmFlags.Int32VarP(&draftTokens, "draft-tokens", "", 3, "max draft tokens per step for speculative decoding (llama_cpp only)")
 		llmFlags.Int32VarP(&draftMin, "draft-min", "", 0, "min draft tokens per step (0 = llama.cpp default) (llama_cpp only)")
@@ -359,8 +368,24 @@ func resolveModelParams(runtimeID, modelName string) (deviceID string, resolvedN
 	return
 }
 
-func inferLLM(ctx context.Context, paths *geniex_sdk.ModelPaths, resolvedPowerMode geniex_sdk.PowerMode) error {
-	samplerConfig := &geniex_sdk.SamplerConfig{
+var samplerFlagFields = []struct {
+	name  string
+	field geniex_sdk.SamplerField
+	value any
+}{
+	{"temperature", geniex_sdk.SamplerTemperature, &temperature},
+	{"top-p", geniex_sdk.SamplerTopP, &topP},
+	{"top-k", geniex_sdk.SamplerTopK, &topK},
+	{"min-p", geniex_sdk.SamplerMinP, &minP},
+	{"repetition-penalty", geniex_sdk.SamplerRepetitionPenalty, &repetitionPenalty},
+	{"presence-penalty", geniex_sdk.SamplerPresencePenalty, &presencePenalty},
+	{"frequency-penalty", geniex_sdk.SamplerFrequencyPenalty, &frequencyPenalty},
+	{"seed", geniex_sdk.SamplerSeed, &seed},
+}
+
+// newSamplerConfig marks the sampler flags given on the command line as set, so an explicit 0 is used as given.
+func newSamplerConfig() *geniex_sdk.SamplerConfig {
+	s := &geniex_sdk.SamplerConfig{
 		Temperature:       temperature,
 		TopP:              topP,
 		TopK:              topK,
@@ -372,6 +397,16 @@ func inferLLM(ctx context.Context, paths *geniex_sdk.ModelPaths, resolvedPowerMo
 		GrammarPath:       grammarPath,
 		GrammarString:     grammarString,
 	}
+	for _, f := range samplerFlagFields {
+		if samplerFlags.Changed(f.name) {
+			s.SetFields |= f.field
+		}
+	}
+	return s
+}
+
+func inferLLM(ctx context.Context, paths *geniex_sdk.ModelPaths, resolvedPowerMode geniex_sdk.PowerMode) error {
+	samplerConfig := newSamplerConfig()
 	stopSequences, err := loadStopSequences()
 	if err != nil {
 		return err
@@ -410,6 +445,7 @@ func inferLLM(ctx context.Context, paths *geniex_sdk.ModelPaths, resolvedPowerMo
 		DeviceID:  deviceID,
 		Config: geniex_sdk.ModelConfig{
 			NCtx:           nctxResolved,
+			NBatch:         batch,
 			NUbatch:        ubatch,
 			NGpuLayers:     nglResolved,
 			SpecType:       resolvedSpecType,
@@ -418,6 +454,9 @@ func inferLLM(ctx context.Context, paths *geniex_sdk.ModelPaths, resolvedPowerMo
 			SpecNMin:       draftMin,
 			SpecPMin:       draftPMin,
 			PowerMode:      resolvedPowerMode,
+			LoadMode:       loadMode,
+			LazyMode:       lazyMode,
+			NoRepack:       noRepack,
 		},
 	})
 	spin.Stop()
@@ -592,18 +631,7 @@ func inferLLM(ctx context.Context, paths *geniex_sdk.ModelPaths, resolvedPowerMo
 }
 
 func inferVLM(paths *geniex_sdk.ModelPaths, resolvedPowerMode geniex_sdk.PowerMode) error {
-	samplerConfig := &geniex_sdk.SamplerConfig{
-		Temperature:       temperature,
-		TopP:              topP,
-		TopK:              topK,
-		MinP:              minP,
-		RepetitionPenalty: repetitionPenalty,
-		PresencePenalty:   presencePenalty,
-		FrequencyPenalty:  frequencyPenalty,
-		Seed:              seed,
-		GrammarPath:       grammarPath,
-		GrammarString:     grammarString,
-	}
+	samplerConfig := newSamplerConfig()
 	stopSequences, err := loadStopSequences()
 	if err != nil {
 		return err
@@ -624,9 +652,13 @@ func inferVLM(paths *geniex_sdk.ModelPaths, resolvedPowerMode geniex_sdk.PowerMo
 		VitDeviceID: vitComputeUnit,
 		Config: geniex_sdk.ModelConfig{
 			NCtx:       nctxResolved,
+			NBatch:     batch,
 			NUbatch:    ubatch,
 			NGpuLayers: nglResolved,
 			PowerMode:  resolvedPowerMode,
+			LoadMode:   loadMode,
+			LazyMode:   lazyMode,
+			NoRepack:   noRepack,
 		},
 	})
 	spin.Stop()

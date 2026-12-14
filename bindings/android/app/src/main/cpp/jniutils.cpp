@@ -292,18 +292,33 @@ static void extract_sampler_config(
 
     jclass cls = env->GetObjectClass(configObj);
 
-    // Scalars
-    cfg.temperature = env->GetFloatField(configObj, env->GetFieldID(cls, "temperature", "F"));
-    cfg.top_p       = env->GetFloatField(configObj, env->GetFieldID(cls, "topP", "F"));
-    cfg.top_k       = env->GetIntField(configObj, env->GetFieldID(cls, "topK", "I"));
-
-    // NEW: min_p
-    cfg.min_p = env->GetFloatField(configObj, env->GetFieldID(cls, "minP", "F"));
-
-    cfg.repetition_penalty = env->GetFloatField(configObj, env->GetFieldID(cls, "repetitionPenalty", "F"));
-    cfg.presence_penalty   = env->GetFloatField(configObj, env->GetFieldID(cls, "presencePenalty", "F"));
-    cfg.frequency_penalty  = env->GetFloatField(configObj, env->GetFieldID(cls, "frequencyPenalty", "F"));
-    cfg.seed               = env->GetIntField(configObj, env->GetFieldID(cls, "seed", "I"));
+    // Nullable scalars: null defers to the plugin default, any other value is marked set.
+    auto read_float = [&](const char* name, float& dst, uint32_t field) {
+        jobject boxed = env->GetObjectField(configObj, env->GetFieldID(cls, name, "Ljava/lang/Float;"));
+        if (!boxed) return;
+        jclass box_cls = env->GetObjectClass(boxed);
+        dst            = env->CallFloatMethod(boxed, env->GetMethodID(box_cls, "floatValue", "()F"));
+        cfg.set_fields |= field;
+        env->DeleteLocalRef(box_cls);
+        env->DeleteLocalRef(boxed);
+    };
+    auto read_int = [&](const char* name, int32_t& dst, uint32_t field) {
+        jobject boxed = env->GetObjectField(configObj, env->GetFieldID(cls, name, "Ljava/lang/Integer;"));
+        if (!boxed) return;
+        jclass box_cls = env->GetObjectClass(boxed);
+        dst            = env->CallIntMethod(boxed, env->GetMethodID(box_cls, "intValue", "()I"));
+        cfg.set_fields |= field;
+        env->DeleteLocalRef(box_cls);
+        env->DeleteLocalRef(boxed);
+    };
+    read_float("temperature", cfg.temperature, GENIEX_SAMPLER_FIELD_TEMPERATURE);
+    read_float("topP", cfg.top_p, GENIEX_SAMPLER_FIELD_TOP_P);
+    read_int("topK", cfg.top_k, GENIEX_SAMPLER_FIELD_TOP_K);
+    read_float("minP", cfg.min_p, GENIEX_SAMPLER_FIELD_MIN_P);
+    read_float("repetitionPenalty", cfg.repetition_penalty, GENIEX_SAMPLER_FIELD_REPETITION_PENALTY);
+    read_float("presencePenalty", cfg.presence_penalty, GENIEX_SAMPLER_FIELD_PRESENCE_PENALTY);
+    read_float("frequencyPenalty", cfg.frequency_penalty, GENIEX_SAMPLER_FIELD_FREQUENCY_PENALTY);
+    read_int("seed", cfg.seed, GENIEX_SAMPLER_FIELD_SEED);
 
     // Strings / paths use thread_local buffer to ensure pointer lifetime
     static thread_local std::string grammar_path_storage;
@@ -478,8 +493,8 @@ jobject extract_profiling_data(JNIEnv* env, const geniex_ProfileData& data) {
     jclass cls = env->FindClass("com/geniex/sdk/bean/ProfilingData");
     if (!cls) return nullptr;
 
-    // (DDDDJJDDJJLjava/lang/String;)V
-    jmethodID ctor = env->GetMethodID(cls, "<init>", "(DDDDJJDDJJLjava/lang/String;)V");
+    // (DDDDJJJDDJJLjava/lang/String;)V
+    jmethodID ctor = env->GetMethodID(cls, "<init>", "(DDDDJJJDDJJLjava/lang/String;)V");
     if (!ctor) return nullptr;
 
     const jdouble ttft_ms   = static_cast<jdouble>(data.ttft / 1000.0);
@@ -488,6 +503,7 @@ jobject extract_profiling_data(JNIEnv* env, const geniex_ProfileData& data) {
     const jdouble decode_ms = static_cast<jdouble>(data.decode_time / 1000.0);
 
     const jlong prompt_tokens = static_cast<jlong>(data.prompt_tokens);
+    const jlong total_tokens  = static_cast<jlong>(data.total_prompt_tokens);
     const jlong gen_tokens    = static_cast<jlong>(data.generated_tokens);
 
     // ---- compute speeds locally (tokens/sec) ----
@@ -513,7 +529,8 @@ jobject extract_profiling_data(JNIEnv* env, const geniex_ProfileData& data) {
         prompt_ms,
         decode_ms,  // D D D D
         prompt_tokens,
-        gen_tokens,  // J J
+        total_tokens,
+        gen_tokens,  // J J J
         prefill_speed,
         decoding_speed,  // D D
         draft_n_total,
@@ -790,11 +807,12 @@ std::vector<geniex_LlmChatMessage> extract_llm_chat_messages(JNIEnv* env, jobjec
         jclass  msgCls = env->GetObjectClass(jmsg);
 
         geniex_LlmChatMessage m{};
-        m.role         = opt_string_field(env, jmsg, msgCls, "role");
-        m.content      = opt_string_field(env, jmsg, msgCls, "content");
-        m.tool_call_id = opt_string_field(env, jmsg, msgCls, "toolCallId");
-        m.tool_name    = opt_string_field(env, jmsg, msgCls, "toolName");
-        m.tool_calls   = extract_tool_calls(env, jmsg, msgCls, "toolCalls", &m.tool_call_count);
+        m.role              = opt_string_field(env, jmsg, msgCls, "role");
+        m.content           = opt_string_field(env, jmsg, msgCls, "content");
+        m.reasoning_content = opt_string_field(env, jmsg, msgCls, "reasoningContent");
+        m.tool_call_id      = opt_string_field(env, jmsg, msgCls, "toolCallId");
+        m.tool_name         = opt_string_field(env, jmsg, msgCls, "toolName");
+        m.tool_calls        = extract_tool_calls(env, jmsg, msgCls, "toolCalls", &m.tool_call_count);
         msgs.push_back(m);
 
         env->DeleteLocalRef(jmsg);
@@ -951,12 +969,13 @@ std::vector<geniex_VlmChatMessage> extract_vlm_chat_messages(JNIEnv* env, jobjec
         }
 
         geniex_VlmChatMessage m{};
-        m.role          = role_cstr;
-        m.content_count = count;
-        m.contents      = contents_arr;
-        m.tool_call_id  = opt_string_field(env, jmsg, msgCls, "toolCallId");
-        m.tool_name     = opt_string_field(env, jmsg, msgCls, "toolName");
-        m.tool_calls    = extract_tool_calls(env, jmsg, msgCls, "toolCalls", &m.tool_call_count);
+        m.role              = role_cstr;
+        m.content_count     = count;
+        m.contents          = contents_arr;
+        m.tool_call_id      = opt_string_field(env, jmsg, msgCls, "toolCallId");
+        m.tool_name         = opt_string_field(env, jmsg, msgCls, "toolName");
+        m.reasoning_content = opt_string_field(env, jmsg, msgCls, "reasoningContent");
+        m.tool_calls        = extract_tool_calls(env, jmsg, msgCls, "toolCalls", &m.tool_call_count);
 
         msgs.push_back(m);
 

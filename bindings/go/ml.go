@@ -123,6 +123,27 @@ func GetQairtRuntimePath() string {
 	return C.GoString(C.geniex_get_qairt_runtime_path())
 }
 
+// LlamaCppHexagonConfig selects ggml-hexagon engines for the llama_cpp plugin.
+// -1 inherits the process environment and backend default.
+type LlamaCppHexagonConfig struct {
+	MMSelect int32
+	MMFWHT   int32
+	FASelect int32
+}
+
+// SetLlamaCppHexagonConfig must run before Init. The settings are process-wide.
+func SetLlamaCppHexagonConfig(config LlamaCppHexagonConfig) error {
+	cConfig := C.geniex_LlamaCppHexagonConfig{
+		mm_select: C.int32_t(config.MMSelect),
+		mm_fwht:   C.int32_t(config.MMFWHT),
+		fa_select: C.int32_t(config.FASelect),
+	}
+	if res := C.geniex_set_llama_cpp_hexagon_config(&cConfig); res < 0 {
+		return SDKError(res)
+	}
+	return nil
+}
+
 // GetPluginVersion returns the version the plugin reports for itself (QAIRT
 // runtime version, llama.cpp build commit, …). Empty string if not registered.
 func GetPluginVersion(pluginID string) string {

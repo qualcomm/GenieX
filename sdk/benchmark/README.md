@@ -73,6 +73,12 @@ docker run --rm -u $(id -u):$(id -g) \
 
 ## Run
 
+For IQ9 dual-NPU FP16 HMX and W8A8 HMX with or without FWHT, see the
+[engine comparison commands and C API setup](../plugins/llama_cpp/README.md).
+`--hex-mm-select`, `--hex-mm-fwht`, and `--hex-fa-select` configure the
+Hexagon backend before initialization; `-ub / --ubatch-size` controls the
+physical batch size. Engine settings apply to every matrix cell in a process.
+
 The binary loads `geniex.dll` / `libgeniex.so` and the per-plugin backends the
 same way the Python binding does — from the installed `pkg-geniex/lib` layout
 (with plugin libraries in subdirectories). On Windows run it from the build/install
@@ -143,6 +149,13 @@ geniex-bench \
   --plugin llama_cpp --device npu \
   -m .../Qwen3-1.7B-Q4_0.gguf \
   --logits -p 128 --logits-top-n 20 --output-json logits.json
+
+# Same pass, but dump the full-vocabulary logits as raw float32 (np.fromfile)
+# instead of the top-N JSON; with --logits-last-only that is one row per run.
+geniex-bench \
+  --plugin llama_cpp --device npu \
+  -m .../Qwen3-1.7B-Q4_0.gguf \
+  --logits -p 128 --logits-last-only --output-logits logits.raw
 ```
 
 On Windows the same invocations work with `.exe` and backslash paths, e.g.:
@@ -156,7 +169,7 @@ Run `geniex-bench --help` for the full flag list.
 
 ## Defaults
 
-- `n_gen=128`, `temperature=0.0`, `seed=42`
+- `n_gen=128`, temperature = plugin default (`--temperature 0` = greedy), `seed=42`
 - `--warmup 1`, `-r 5` (5 measured runs after 1 warmup; pass `--no-warmup`
   to skip warmup)
 - `--accuracy` pins a single run (`--warmup 0 -r 1`) and prints the generated
@@ -194,7 +207,9 @@ Run `geniex-bench --help` for the full flag list.
   Without `--accuracy`, `--prompt-file` still feeds the file verbatim.
 - `--logits` runs one prefill-only forward pass (no decode loop, no timing) over
   `-p N` random ids and writes every position's top-N logits to `--output-json`
-  (`--logits-top-n`, default 20; `--logits-last-only` for the last row only).
+  (`--logits-top-n`, default 20; `--logits-last-only` for the last row only);
+  `--output-logits PATH` writes the full-vocabulary rows as raw float32 instead
+  (see [Raw logits file](#raw-logits-file)).
   Both llama_cpp and qairt support it; `--prompt-file` is rejected since the
   forward-logits API takes `input_ids` and the tool has no tokenizer.
 - llama_cpp gets a `[warmup=i]` / `[run=i]` suffix appended to the prompt
@@ -206,6 +221,8 @@ Run `geniex-bench --help` for the full flag list.
 - `--power-mode MODE` sets the HTP power/clock-management mode, shared by
   qairt and llama_cpp (default: `burst`); see
   [`notes/run.md`](../../notes/run.md#power-mode) for the full alias table
+- `--load-mode MODE`, `--lazy-mode MODE` and `--no-repack` set llama_cpp's GGUF
+  loading (same values as llama.cpp's flags); see [Memory-mapped GGUF loading](../../docs/en/run/cli/reference.mdx#memory-mapped-gguf-loading)
 
 ## Per-cell JSON shape
 
@@ -289,6 +306,23 @@ plus `rows`, one row per emitted position, each a top-N array of
   ]
 }
 ```
+
+## Raw logits file
+
+`--output-logits PATH` (single-cell, implies `--logits`) skips the top-N
+reduction and writes the full-vocabulary rows to `PATH` as a headerless, packed,
+row-major `float32` array `[n_rows, vocab_size]`. `n_rows` is `-p N`, or 1 with
+`--logits-last-only`; both are also printed on the `[ok  ]` line.
+
+```python
+import numpy as np
+
+logits = np.fromfile("logits.raw", dtype=np.float32).reshape(n_rows, -1)
+```
+
+A row is ~0.6 MB for a 152k vocabulary, so use `--logits-last-only` (or the
+top-N JSON) when the metric only needs the last position or a few candidate
+tokens, as MMLU answer scoring does.
 
 ## Markdown row shape
 

@@ -3,6 +3,7 @@
 
 /* Usage text and argv parsing. */
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -53,9 +54,15 @@ static void usage(const char* argv0) {
         "                         input_ids, so `pp` is exactly N for every model.\n"
         "  -n, --n-gen N          tokens to generate per run; default 128\n"
         "  -c, --ctx-size N       model n_ctx (0 = from model, default 0)\n"
+        "  -ub, --ubatch-size N   physical batch size (0 = SDK default)\n"
         "  -t, --threads N        generation threads (0 = SDK default)\n"
         "  -ngl, --n-gpu-layers N llama_cpp layers to offload; overrides the\n"
         "                         device alias default (-1 = all layers)\n"
+        "  --hex-mm-select N     Hexagon matmul: 0=off, 1=HVX, 2=FP16 HMX, 3=W8A8 HMX\n"
+        "  --hex-mm-fwht N       W8A8 HMX block-32 FWHT rotation: 0=off, 1=on\n"
+        "  --hex-fa-select N     Hexagon flash attention: 0=off, 1=HVX, 2=FP16 HMX, 3=W8A8 HMX\n"
+        "                         Hexagon flags override environment before init, for all\n"
+        "                         cells in this process; omitted flags inherit environment.\n"
         "  --qairt-lib DIR        run against another QAIRT runtime (qairt): a QAIRT SDK\n"
         "                         root or a flat folder of QNN libraries. Applies to the\n"
         "                         whole run -- the QNN libraries load once per process.\n"
@@ -70,12 +77,18 @@ static void usage(const char* argv0) {
         "                         llama_cpp: low_power_saver, power_saver, high_power_saver,\n"
         "                         low_balanced, balanced, high_performance,\n"
         "                         sustained_high_performance, burst (default)\n"
+        "  --load-mode MODE       GGUF load mode (llama_cpp): none, mmap, mlock,\n"
+        "                         mmap+mlock, dio, auto; default mmap on Linux CPU,\n"
+        "                         none elsewhere\n"
+        "  --lazy-mode MODE       on-demand per-layer embedding reads (llama_cpp): off,\n"
+        "                         auto, on; on/auto need an mmap load mode\n"
+        "  --no-repack            disable CPU weight repacking (llama_cpp)\n"
         "  --warmup N             default 1\n"
         "  --no-warmup            equivalent to --warmup 0\n"
         "  --log LEVEL            none, error, warn (default: error), info, debug, trace. For qairt\n"
         "                         this also sets the QNN backend's log level; debug/trace\n"
         "                         slow decode by ~15%% or more, so don't time with them\n"
-        "  --temperature F        default 0.0\n"
+        "  --temperature F        default: plugin default; 0 = greedy\n"
         "  --top-p F              default 0.0 (defers to the bundle's dialog.sampler.top-p,\n"
         "                         then the plugin default, e.g. 0.95 for qairt/llama_cpp)\n"
         "  --seed N               default 42; also seeds rand() for prompt ids\n"
@@ -160,6 +173,9 @@ static void usage(const char* argv0) {
         "\n"
         "Optional (output):\n"
         "  --output-json PATH     (single-cell) write per-cell JSON report\n"
+        "  --output-logits PATH   (single-cell) write the full-vocabulary logits to PATH as\n"
+        "                         raw float32 [n_rows, vocab], row-major (np.fromfile).\n"
+        "                         Implies --logits; replaces --output-json and --logits-top-n\n"
         "  --output-md PATH       (single-cell) write per-cell Markdown row\n"
         "  --output-json-dir DIR  (matrix) write <DIR>/<cell_id>.json per cell\n"
         "  --cell-id ID           (single-cell) cell label used in reports\n"
@@ -190,6 +206,15 @@ static void require_min(int32_t value, int32_t min, const char* flag) {
         fprintf(stderr, "ERROR: %s must be >=%d\n", flag, min);
         exit(2);
     }
+}
+
+static const char* hex_option(int argc, char** argv, int* i, const char* flag, char max) {
+    const char* value = arg_value(argc, argv, i, flag);
+    if (value[0] < '0' || value[0] > max || value[1] != '\0') {
+        fprintf(stderr, "ERROR: %s requires an integer from 0 to %c\n", flag, max);
+        exit(2);
+    }
+    return value;
 }
 
 /* Is this line exactly "---", ignoring surrounding whitespace? Read-only on
@@ -301,6 +326,7 @@ void parse_args(int argc, char** argv, options_t* o) {
     o->temperature             = 0.0f;
     o->top_p                   = 0.0f;
     o->seed                    = 42;
+    o->sampler_set_fields      = 0;
     o->warmup                  = 1;
     o->repeat                  = 5;
     o->reset_between_runs      = true;
@@ -320,15 +346,22 @@ void parse_args(int argc, char** argv, options_t* o) {
     o->n_ubatch                = 0;
     o->n_threads               = 0;
     o->ngl_override            = -1;
+    o->hex_mm_select           = NULL;
+    o->hex_mm_fwht             = NULL;
+    o->hex_fa_select           = NULL;
     o->spec_type               = NULL;
     o->draft_model             = NULL;
     o->draft_tokens            = 0;
     o->draft_min               = 0;
     o->draft_p_min             = 0.0f;
     o->power_mode              = NULL;
+    o->load_mode               = NULL;
+    o->lazy_mode               = NULL;
+    o->no_repack               = false;
     o->log_level               = "error";
     o->qairt_lib               = NULL;
     o->output_json             = NULL;
+    o->output_logits           = NULL;
     o->output_md               = NULL;
     o->cell_id                 = NULL;
     o->matrix_file             = NULL;
@@ -378,10 +411,13 @@ void parse_args(int argc, char** argv, options_t* o) {
             o->max_new_tokens = atoi(arg_value(argc, argv, &i, a));
         } else if (strcmp(a, "--temperature") == 0) {
             o->temperature = (float)atof(arg_value(argc, argv, &i, a));
+            o->sampler_set_fields |= GENIEX_SAMPLER_FIELD_TEMPERATURE;
         } else if (strcmp(a, "--top-p") == 0) {
             o->top_p = (float)atof(arg_value(argc, argv, &i, a));
+            o->sampler_set_fields |= GENIEX_SAMPLER_FIELD_TOP_P;
         } else if (strcmp(a, "--seed") == 0) {
             o->seed = atoi(arg_value(argc, argv, &i, a));
+            o->sampler_set_fields |= GENIEX_SAMPLER_FIELD_SEED;
         } else if (strcmp(a, "--warmup") == 0) {
             o->warmup = atoi(arg_value(argc, argv, &i, a));
         } else if (strcmp(a, "--no-warmup") == 0) {
@@ -417,6 +453,22 @@ void parse_args(int argc, char** argv, options_t* o) {
             o->logits_top_n = atoi(arg_value(argc, argv, &i, a));
         } else if (strcmp(a, "-c") == 0 || strcmp(a, "--ctx-size") == 0) {
             o->n_ctx = atoi(arg_value(argc, argv, &i, a));
+        } else if (strcmp(a, "-ub") == 0 || strcmp(a, "--ubatch-size") == 0) {
+            const char* value = arg_value(argc, argv, &i, a);
+            char*       end   = NULL;
+            errno             = 0;
+            const long n      = strtol(value, &end, 10);
+            if (errno == ERANGE || end == value || *end != '\0' || n < 0 || n > INT32_MAX) {
+                fprintf(stderr, "ERROR: %s requires an integer from 0 to %d\n", a, INT32_MAX);
+                exit(2);
+            }
+            o->n_ubatch = (int32_t)n;
+        } else if (strcmp(a, "--hex-mm-select") == 0) {
+            o->hex_mm_select = hex_option(argc, argv, &i, a, '3');
+        } else if (strcmp(a, "--hex-mm-fwht") == 0) {
+            o->hex_mm_fwht = hex_option(argc, argv, &i, a, '1');
+        } else if (strcmp(a, "--hex-fa-select") == 0) {
+            o->hex_fa_select = hex_option(argc, argv, &i, a, '3');
         } else if (strcmp(a, "-t") == 0 || strcmp(a, "--threads") == 0) {
             o->n_threads = atoi(arg_value(argc, argv, &i, a));
         } else if (strcmp(a, "-ngl") == 0 || strcmp(a, "--n-gpu-layers") == 0) {
@@ -435,8 +487,17 @@ void parse_args(int argc, char** argv, options_t* o) {
             o->draft_p_min = (float)atof(arg_value(argc, argv, &i, a));
         } else if (strcmp(a, "--power-mode") == 0) {
             o->power_mode = arg_value(argc, argv, &i, a);
+        } else if (strcmp(a, "--load-mode") == 0) {
+            o->load_mode = arg_value(argc, argv, &i, a);
+        } else if (strcmp(a, "--lazy-mode") == 0) {
+            o->lazy_mode = arg_value(argc, argv, &i, a);
+        } else if (strcmp(a, "--no-repack") == 0) {
+            o->no_repack = true;
         } else if (strcmp(a, "--output-json") == 0) {
             o->output_json = arg_value(argc, argv, &i, a);
+        } else if (strcmp(a, "--output-logits") == 0) {
+            o->output_logits = arg_value(argc, argv, &i, a);
+            o->logits_mode   = true;
         } else if (strcmp(a, "--output-md") == 0) {
             o->output_md = arg_value(argc, argv, &i, a);
         } else if (strcmp(a, "--cell-id") == 0) {
@@ -480,6 +541,10 @@ void parse_args(int argc, char** argv, options_t* o) {
             exit(2);
         }
         require_min(o->logits_top_n, 1, "--logits-top-n");
+        if (o->output_logits && (o->output_json || o->matrix_file)) {
+            fprintf(stderr, "ERROR: --output-logits cannot be combined with --output-json or --matrix-file\n");
+            exit(2);
+        }
     }
 
     /* Resolve the prompt list once, here, rather than in each run loop.

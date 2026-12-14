@@ -171,6 +171,23 @@ int32_t geniex_set_qairt_runtime_path(const char* path) {
 
 const char* geniex_get_qairt_runtime_path(void) { return qairt_runtime_path.c_str(); }
 
+static geniex_LlamaCppHexagonConfig llama_cpp_hexagon_config = {-1, -1, -1};
+
+int32_t geniex_set_llama_cpp_hexagon_config(const geniex_LlamaCppHexagonConfig* config) {
+    if (!config || config->mm_select < -1 || config->mm_select > 3 || config->mm_fwht < -1 || config->mm_fwht > 1 ||
+        config->fa_select < -1 || config->fa_select > 3) {
+        return GENIEX_ERROR_COMMON_INVALID_INPUT;
+    }
+    llama_cpp_hexagon_config = *config;
+    return GENIEX_SUCCESS;
+}
+
+int32_t geniex_get_llama_cpp_hexagon_config(geniex_LlamaCppHexagonConfig* config) {
+    if (!config) return GENIEX_ERROR_COMMON_INVALID_INPUT;
+    *config = llama_cpp_hexagon_config;
+    return GENIEX_SUCCESS;
+}
+
 static std::string qairt_optrace_path;
 
 int32_t geniex_set_qairt_optrace_path(const char* path) {
