@@ -114,7 +114,7 @@ geniex infer unsloth/Qwen3-1.7B-GGUF:Q4_0 -c HTP0,HTP1   # explicit multi-sessio
 
 ### Checking which path actually ran
 
-The SDK's default log handler writes to stderr, but the CLI defaults to `--log none`. Run with
+The SDK's default log handler writes to stderr, but the CLI defaults to `--log error`. Run with
 `--log info` (or `GENIEX_LOG=info`) and look for the device lines (`Found device: HTP0`,
 `Using N device(s)`) and `[Optimise] threadpool attached: …`.
 
@@ -177,7 +177,7 @@ The path accepts either layout:
 
 > [!IMPORTANT]
 > A runtime the plugin accepts can still produce **wrong output at full speed**, so confirm
-> the override resolved where you meant. Run with `--log info` (the CLI default is `none`):
+> the override resolved where you meant. Run with `--log info` (the CLI default is `error`):
 >
 > ```
 > Overriding the bundled QAIRT runtime from <source>: <what you passed> (host libs: <resolved dir>)

@@ -15,7 +15,6 @@ import (
 
 	geniex_sdk "github.com/qualcomm/GenieX/bindings/go"
 	"github.com/qualcomm/GenieX/cli/cmd/geniex/common"
-	"github.com/qualcomm/GenieX/cli/internal/config"
 	"github.com/qualcomm/GenieX/cli/internal/render"
 	"github.com/qualcomm/GenieX/cli/internal/store"
 )
@@ -47,7 +46,7 @@ func RootCmd() *cobra.Command {
 				return fmt.Errorf("configure llama.cpp Hexagon engines: %w", err)
 			}
 
-			// Apply the SDK log level now that --log is parsed.
+			// Re-apply now that --log is parsed; the main() call only saw GENIEX_LOG.
 			common.ApplyLogLevel()
 
 			// Cobra passes the leaf command being executed, so CalledAs() would
@@ -111,7 +110,7 @@ func RootCmd() *cobra.Command {
 	}
 	rootCmd.PersistentFlags().StringVarP(&dataDir, "data-dir", "", "", "Custom data directory (env: GENIEX_DATADIR)")
 	viper.BindPFlag("datadir", rootCmd.PersistentFlags().Lookup("data-dir"))
-	rootCmd.PersistentFlags().String("log", config.DefaultLogLevel, "Log level: none, error, warn, info, debug, trace (env: GENIEX_LOG)")
+	rootCmd.PersistentFlags().String("log", "error", "Log level: none, error, warn, info, debug, trace (env: GENIEX_LOG)")
 	viper.BindPFlag("log", rootCmd.PersistentFlags().Lookup("log"))
 	rootCmd.PersistentFlags().BoolVarP(&verbose, "verbose", "", false, "Enable verbose output")
 	rootCmd.PersistentFlags().BoolVarP(&skipUpdate, "skip-update", "", false, "Skip checking for updates")

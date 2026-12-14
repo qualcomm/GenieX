@@ -160,7 +160,7 @@ func PrintError(err error) {
 	if err == nil {
 		return
 	}
-	slog.Error("cli error", "err", err)
+	slog.Debug("cli error", "err", err)
 	theme := render.GetTheme()
 	for _, h := range errorHints {
 		if errors.Is(err, h.sentinel) {
