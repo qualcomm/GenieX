@@ -48,6 +48,24 @@
         "devices": []
       }
     ],
+    "llama_cpp_dspark_target": [
+      {
+        "id": "openbmb/MiniCPM-V-4.7-1B-gguf",
+        "precision": "Q4_0",
+        "hub": "hf",
+        "devices": [],
+        "nightly": true
+      }
+    ],
+    "llama_cpp_dspark_draft": [
+      {
+        "id": "openbmb/MiniCPM-V-4.7-1B-DSpark-gguf",
+        "precision": "Q8_0",
+        "hub": "hf",
+        "devices": [],
+        "nightly": true
+      }
+    ],
     "qairt_llm": [
       {
         "id": "qualcomm/Qwen3-4B",
