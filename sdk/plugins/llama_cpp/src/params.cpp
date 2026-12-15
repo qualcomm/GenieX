@@ -532,8 +532,12 @@ uint64_t gguf_tensor_bytes(const char* path, const char* name) {
 
 }  // namespace
 
-bool sm8650_no_host(const char* model_path) {
-    return sm8650_host() && model_path && gguf_tensor_bytes(model_path, "per_layer_token_embd.weight") > 0;
+bool per_layer_embd_no_host(const char* model_path) {
+    if (!model_path) return false;
+    std::error_code ec;
+    const uintmax_t size = std::filesystem::file_size(model_path, ec);
+    if (!sm8650_host() && (ec || size < (4ull << 30))) return false;
+    return gguf_tensor_bytes(model_path, "per_layer_token_embd.weight") > 0;
 }
 
 Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, const char* model_path) {

@@ -51,9 +51,10 @@ struct Iq9NpuLayout {
 // explicit device lists alone.
 Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, const char* model_path);
 
-// SM8650: one HTP session cannot map a model with per-layer embeddings (Gemma4-E2B/E4B, 1.5-2.2 GiB) in its host
-// buffer, so those tensors stay on the CPU (mpar.no_host).
-bool sm8650_no_host(const char* model_path);
+// Per-layer embeddings (Gemma4-E2B/E4B, 1.5-2.7 GiB) stay on the CPU (mpar.no_host) where one HTP session cannot map
+// them in its host buffer next to the weights: on SM8650 for any such model, elsewhere from 4 GiB (Gemma4-E4B on X
+// Elite: fastrpc_mmap fails at warmup). Smaller ones keep the host buffer, which prefills faster.
+bool per_layer_embd_no_host(const char* model_path);
 
 class Threadpools;
 
