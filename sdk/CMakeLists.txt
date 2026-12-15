@@ -190,6 +190,11 @@ enable_testing()
 #   GEMV to the 1row kernel when CL_KERNEL_WORK_GROUP_SIZE is below the 64x16
 #   work-group it launches. Adreno 663 caps it at 896, so clEnqueueNDRangeKernel
 #   returned -54 and aborted gemma-4 on IQ-9075.
+# * llama-opencl-adreno-q6k-tiled-wgsize.patch keeps Q6_K lm_head/token_embd off
+#   the tiled layout when the tiled GEMV/GEMM kernels' CL_KERNEL_WORK_GROUP_SIZE
+#   is below the 64x4 work-group they launch. Adreno 830 (compiler E031.47.18.47)
+#   caps the tiled GEMM at 192, so a multi-row Q6_K lm_head returned -54 from
+#   clEnqueueNDRangeKernel; SM8750 phones abort the same way in GPU warmup.
 if(GENIEX_PLUGIN_LLAMA_CPP)
     set(_LLAMA_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/../third-party/llama.cpp")
     set(_LLAMA_PATCHES)
@@ -205,7 +210,8 @@ if(GENIEX_PLUGIN_LLAMA_CPP)
         list(APPEND _LLAMA_PATCHES
             "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-opencl-adreno-cpy-constreg.patch"
             "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-opencl-adreno-xmem-gemm-off.patch"
-            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-opencl-adreno-f16-mrow-wgsize.patch")
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-opencl-adreno-f16-mrow-wgsize.patch"
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-opencl-adreno-q6k-tiled-wgsize.patch")
     endif()
     find_package(Git QUIET REQUIRED)
     foreach(_LLAMA_PATCH ${_LLAMA_PATCHES})
