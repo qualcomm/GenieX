@@ -46,6 +46,16 @@ chmod +x bin/* 2>/dev/null
 export LD_LIBRARY_PATH="$BUNDLE/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export GENIEX_PLUGIN_PATH="$BUNDLE/lib"
 
+# VENTUNO Q (QCS8275): the Hexagon backend assumes 3.2 GiB of mappable NPU address space,
+# but fastrpc here maps only ~0.8 GiB at once (measured). Batches sized to the default
+# fail with fastrpc_mmap error 0x1 and the model load returns -100201 (gemma_4_e2b_it,
+# gemma_4_e4b_it). VMEM=0 has the backend measure the real limit at session start.
+# Models with more than ~3.8 GiB of NPU weights (qwen3_5_9b, qwen2_5_vl_7b_instruct)
+# still do not fit: that is the board, not this setting.
+if [ "{CHIPSET}" = "qualcomm-qcs8275" ]; then
+  export GGML_HEXAGON_VMEM=0
+fi
+
 IMG=$TC/test.png
 
 # Sweep dimensions come from workflow inputs (with defaults filled host-side).
