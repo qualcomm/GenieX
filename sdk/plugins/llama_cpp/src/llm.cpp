@@ -67,9 +67,9 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
         return GENIEX_ERROR_COMMON_INVALID_INPUT;
     }
     // Same lifetime as selection: mpar.tensor_split points into it.
-    const Iq9NpuLayout iq9 = select_iq9_npu_devices(*selection, input->model_path);
-    if (!iq9.tensor_split.empty()) mpar.tensor_split = iq9.tensor_split.data();
-    if (iq9.no_host || (device == Device::NPU && per_layer_embd_no_host(input->model_path))) mpar.no_host = true;
+    const NpuLayerSplit split = select_npu_layer_split(*selection, input->model_path);
+    if (!split.tensor_split.empty()) mpar.tensor_split = split.tensor_split.data();
+    if (split.no_host || (device == Device::NPU && per_layer_embd_no_host(input->model_path))) mpar.no_host = true;
     apply_device_selection(mpar, *selection, device);
 
     // FIX: HTP backend patch

@@ -31,25 +31,26 @@ bool iq9_host();
 bool sm8650_host();
 
 // Default GGML_HEXAGON_DEVICES on Linux (non-Android) hosts. Dual-NPU targets get two devices that each row-split
-// across both NPUs; IQ9 (QCS9075) additionally exposes the layer-split devices for select_iq9_npu_devices.
+// across both NPUs; IQ9 (QCS9075) additionally exposes the layer-split devices for select_npu_layer_split, and IQ8
+// (QCS8275) four sessions on its one NPU.
 const char* linux_hexagon_devices();
 
 // True when GGML_HEXAGON_DEVICES is the IQ9 default layout from linux_hexagon_devices().
 bool iq9_hexagon_layout();
 
-// Defaults that go with an IQ9 layer split. tensor_split is empty (even split) or llama_max_devices() long, and must
-// outlive the load since mpar.tensor_split points into it. no_host is set for models with per-layer embeddings
+// Defaults that go with an IQ9 / IQ8 layer split. tensor_split is empty (even split) or llama_max_devices() long, and
+// must outlive the load since mpar.tensor_split points into it. no_host is set for models with per-layer embeddings
 // (Gemma4-E2B/E4B), too large for the first session's HTP host buffer.
-struct Iq9NpuLayout {
+struct NpuLayerSplit {
     bool               no_host = false;
     std::vector<float> tensor_split;
 };
 
-// IQ9: an HTP session maps only ~1 GiB, so a >= 2 GiB model on the default HTP0 fails to load. When the caller asked
-// for plain `npu` (selection is just HTP0) and the IQ9 default layout is in effect, replace the selection with a
-// layer split sized to the model file, and return the tensor split / host-buffer setting that go with it. Leaves
-// explicit device lists alone.
-Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, const char* model_path);
+// IQ9 / IQ8: one HTP session cannot map a larger model (IQ9 from 2 GiB, IQ8 from 3 GiB), so it fails to load on the
+// default HTP0. When the caller asked for plain `npu` (selection is just HTP0) and the board's default layout is in
+// effect, replace the selection with a layer split sized to the model file, and return the tensor split / host-buffer
+// setting that go with it. Leaves explicit device lists alone.
+NpuLayerSplit select_npu_layer_split(std::vector<ggml_backend_dev_t>& selection, const char* model_path);
 
 // Per-layer embeddings (Gemma4-E2B/E4B, 1.5-2.7 GiB) stay on the CPU (mpar.no_host) where one HTP session cannot map
 // them in its host buffer next to the weights: on SM8650 for any such model, elsewhere from 4 GiB (Gemma4-E4B on X

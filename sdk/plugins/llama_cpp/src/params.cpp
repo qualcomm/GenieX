@@ -484,6 +484,10 @@ std::optional<std::vector<ggml_backend_dev_t>> resolve_devices(const char* devic
 constexpr const char* kIq9HexagonDevices =
     "HTP0[0-1:0],HTP1[0:1],HTP2[0:2],HTP3[0:3],HTP4[1:1],HTP5[1:2],HTP6[1:3],HTP7[0-1:4],HTP8[0-1:5],HTP9[0-1:6]";
 constexpr const char* kIq9DualNspSplit = "HTP7,HTP8,HTP9";
+// IQ8: one NSP, opened as four sessions. HTP1-HTP3 take the layer split, HTP0 the small models and the mmproj.
+constexpr const char* kIq8HexagonDevices = "4";
+constexpr const char* kIq8Split          = "HTP1,HTP2,HTP3";
+constexpr uintmax_t   kIq8SplitBytes     = 3ull << 30;
 
 bool iq9_host() {
     static const bool iq9 = [] {
@@ -495,6 +499,21 @@ bool iq9_host() {
     }();
     return iq9;
 }
+
+namespace {
+
+bool iq8_host() {
+    static const bool iq8 = [] {
+        char* chipset = nullptr;
+        geniex_model_detect_chipset(/*offline=*/1, &chipset);
+        const bool match = chipset && std::string_view(chipset) == "qualcomm-qcs8275";
+        if (chipset) geniex_free(chipset);
+        return match;
+    }();
+    return iq8;
+}
+
+}  // namespace
 
 bool sm8650_host() {
     static const bool sm8650 = [] {
@@ -508,7 +527,7 @@ bool sm8650_host() {
 }
 
 const char* linux_hexagon_devices() {
-    if (!std::filesystem::exists("/dev/fastrpc-cdsp1")) return "2";
+    if (!std::filesystem::exists("/dev/fastrpc-cdsp1")) return iq8_host() ? kIq8HexagonDevices : "2";
     return iq9_host() ? kIq9HexagonDevices : "HTP0[0-1:0],HTP1[0-1:1]";
 }
 
@@ -518,6 +537,11 @@ bool iq9_hexagon_layout() {
 }
 
 namespace {
+
+bool iq8_hexagon_layout() {
+    const char* env = std::getenv("GGML_HEXAGON_DEVICES");
+    return env && std::strcmp(env, kIq8HexagonDevices) == 0 && iq8_host();
+}
 
 // Tensor size from GGUF metadata, 0 if absent.
 uint64_t gguf_tensor_bytes(const char* path, const char* name) {
@@ -540,9 +564,10 @@ bool per_layer_embd_no_host(const char* model_path) {
     return gguf_tensor_bytes(model_path, "per_layer_token_embd.weight") > 0;
 }
 
-Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, const char* model_path) {
-    Iq9NpuLayout layout;
-    if (!iq9_hexagon_layout() || !model_path) return layout;
+NpuLayerSplit select_npu_layer_split(std::vector<ggml_backend_dev_t>& selection, const char* model_path) {
+    NpuLayerSplit layout;
+    const bool    iq9 = iq9_hexagon_layout();
+    if (!(iq9 || iq8_hexagon_layout()) || !model_path) return layout;
     // resolve_devices() output is null-terminated: plain `npu` is {HTP0, nullptr}.
     if (selection.size() != 2 || !selection[0] || std::strcmp(ggml_backend_dev_name(selection[0]), "HTP0") != 0) {
         return layout;
@@ -550,36 +575,40 @@ Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, 
 
     std::error_code ec;
     const uintmax_t size = std::filesystem::file_size(model_path, ec);
-    if (ec || size < (2ull << 30)) return layout;
+    if (ec || size < (iq9 ? (2ull << 30) : kIq8SplitBytes)) return layout;
     // Up to 6 GiB (4B-9B Q4) a three-way split over HTP7-HTP9 runs every layer on both NSPs at once and leaves HTP0
     // to the mmproj. Past that its sessions run out of IOVA (Qwen3.5-9B Q6_K: fastrpc_mmap fails, the device can
     // reboot), so 6-8 GiB take two single-NSP sessions per NSP and larger models (e.g. Qwen3-30B-A3B) all seven.
     // Those keep the per-NSP grouping: alternating cdsp/cdsp1 between consecutive layers aborts with dsp-rsp
     // INTERNAL-ERROR.
-    const bool  all     = size >= (8ull << 30);
-    const char* devices = all                    ? "HTP0,HTP1,HTP2,HTP3,HTP4,HTP5,HTP6"
+    const bool  all     = iq9 && size >= (8ull << 30);
+    const char* devices = !iq9                   ? kIq8Split
+                          : all                  ? "HTP0,HTP1,HTP2,HTP3,HTP4,HTP5,HTP6"
                           : size >= (6ull << 30) ? "HTP1,HTP2,HTP4,HTP5"
                                                  : kIq9DualNspSplit;
     auto        split   = resolve_devices(devices);
     if (!split || split->empty()) return layout;
-    GENIEX_LOG_INFO("IQ9 NPU: {} MiB model, layer-splitting across {}", size >> 20, devices);
+    const char* board = iq9 ? "IQ9" : "IQ8";
+    GENIEX_LOG_INFO("{} NPU: {} MiB model, layer-splitting across {}", board, size >> 20, devices);
     selection = std::move(*split);
 
     // On the seven-way split the last session also holds the output layer, whose ubatch x vocab logits buffer
     // (~450 MiB at 768 for Qwen3) no longer maps next to a full share of layers under GGML_HEXAGON_MBUF 64,64:
-    // give it 0.3 of a share. See qcom-ai-hub/geniex#1863.
-    if (all) {
+    // give it 0.3 of a share. See qcom-ai-hub/geniex#1863. On IQ8 the output weight alone can be ~850 MiB
+    // (Qwen3.5-9B): next to a full share HTP3 fails to map, at 0.6 the three sessions come out even.
+    if (all || !iq9) {
         const size_t n_split = selection.size() - 1;  // drop the null terminator
         layout.tensor_split.assign(llama_max_devices(), 0.0f);
         std::fill_n(layout.tensor_split.begin(), n_split, 1.0f);
-        layout.tensor_split[n_split - 1] = 0.3f;
+        layout.tensor_split[n_split - 1] = all ? 0.3f : 0.6f;
     }
     // CPU-kept tensors go in the first session's host buffer; Gemma4-E2B/E4B per-layer embeddings (1.5-2.2 GiB)
     // don't fit there. Only those skip it: no_host hangs Qwen3.5-4B's 4K warmup.
     const uint64_t per_layer_embd = gguf_tensor_bytes(model_path, "per_layer_token_embd.weight");
     if (per_layer_embd > 0) {
-        GENIEX_LOG_INFO(
-            "IQ9 NPU: {} MiB of per-layer embeddings stay on the CPU, not in an HTP host buffer", per_layer_embd >> 20);
+        GENIEX_LOG_INFO("{} NPU: {} MiB of per-layer embeddings stay on the CPU, not in an HTP host buffer",
+            board,
+            per_layer_embd >> 20);
         layout.no_host = true;
     }
     return layout;
