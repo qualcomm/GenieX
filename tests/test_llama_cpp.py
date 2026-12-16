@@ -730,6 +730,35 @@ def test_context_shift_fires_on_decode_overflow(llama_cpp_llm_paths, device_map)
 
 @pytest.mark.llm
 @pytest.mark.parametrize('device_map', ['cpu'])
+def test_prefix_rollback_after_context_shift(llama_cpp_llm_paths, device_map):
+    # A shift leaves the KV cache with fewer positions than the prompt has tokens, so a prefix rollback must land on
+    # KV positions. Ngram speculation decodes at explicit n_past positions, so a stale n_past fails the decode.
+    def words(n):
+        return ' '.join(['banana'] * n)
+
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        _LLM.id,
+        precision=_LLM.precision,
+        device_map=device_map,
+        n_ctx=512,
+        spec_type='ngram-simple',
+    ) as llm:
+        prompt = f'Repeat the following words verbatim: {words(280)}\n\nAnswer: '
+        first = llm.generate(prompt, max_new_tokens=100, temperature=GREEDY_TEMPERATURE, seed=0)
+        # The longer prompt overflows the window during prefill, which shifts the cache.
+        prompt = prompt + first.text + f'\n\nNow again: {words(200)}\n\nAnswer: '
+        second = llm.generate(prompt, max_new_tokens=16, temperature=GREEDY_TEMPERATURE, seed=0)
+        assert second.profile.total_prompt_tokens + second.profile.generated_tokens > 512, 'no context shift happened'
+        # Cut the reply short so the new prompt diverges inside the cached tokens and rolls the cache back.
+        third = llm.generate(
+            prompt + second.text[:-20] + ' Stop.', max_new_tokens=8, temperature=GREEDY_TEMPERATURE, seed=0
+        )
+
+    assert third.profile.generated_tokens > 0
+
+
+@pytest.mark.llm
+@pytest.mark.parametrize('device_map', ['cpu'])
 def test_context_shift_not_triggered_when_nctx_is_ample(llama_cpp_llm_paths, device_map):
     with geniex.AutoModelForCausalLM.from_pretrained(
         _LLM.id,
