@@ -77,6 +77,12 @@ static void usage(const char* argv0) {
         "                         llama_cpp: low_power_saver, power_saver, high_power_saver,\n"
         "                         low_balanced, balanced, high_performance,\n"
         "                         sustained_high_performance, burst (default)\n"
+        "  --load-mode MODE       GGUF load mode (llama_cpp): none, mmap, mlock,\n"
+        "                         mmap+mlock, dio, auto; default mmap on Linux CPU,\n"
+        "                         none elsewhere\n"
+        "  --lazy-mode MODE       on-demand per-layer embedding reads (llama_cpp): off,\n"
+        "                         auto, on; on/auto need an mmap load mode\n"
+        "  --no-repack            disable CPU weight repacking (llama_cpp)\n"
         "  --warmup N             default 1\n"
         "  --no-warmup            equivalent to --warmup 0\n"
         "  --log LEVEL            none, error, warn (default: error), info, debug, trace. For qairt\n"
@@ -349,6 +355,9 @@ void parse_args(int argc, char** argv, options_t* o) {
     o->draft_min               = 0;
     o->draft_p_min             = 0.0f;
     o->power_mode              = NULL;
+    o->load_mode               = NULL;
+    o->lazy_mode               = NULL;
+    o->no_repack               = false;
     o->log_level               = "error";
     o->qairt_lib               = NULL;
     o->output_json             = NULL;
@@ -478,6 +487,12 @@ void parse_args(int argc, char** argv, options_t* o) {
             o->draft_p_min = (float)atof(arg_value(argc, argv, &i, a));
         } else if (strcmp(a, "--power-mode") == 0) {
             o->power_mode = arg_value(argc, argv, &i, a);
+        } else if (strcmp(a, "--load-mode") == 0) {
+            o->load_mode = arg_value(argc, argv, &i, a);
+        } else if (strcmp(a, "--lazy-mode") == 0) {
+            o->lazy_mode = arg_value(argc, argv, &i, a);
+        } else if (strcmp(a, "--no-repack") == 0) {
+            o->no_repack = true;
         } else if (strcmp(a, "--output-json") == 0) {
             o->output_json = arg_value(argc, argv, &i, a);
         } else if (strcmp(a, "--output-logits") == 0) {

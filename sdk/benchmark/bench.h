@@ -133,6 +133,11 @@ typedef struct {
      * NULL / "" / "default" = burst. */
     const char* power_mode;
 
+    /* GGUF loading (llama_cpp); NULL = plugin default. */
+    const char* load_mode;
+    const char* lazy_mode;
+    bool        no_repack;
+
     /* QAIRT runtime override (qairt); NULL = GENIEX_QAIRT_LIB, then the bundled runtime.
      * Run-wide, not per cell: the QNN libraries load once per process. */
     const char* qairt_lib;

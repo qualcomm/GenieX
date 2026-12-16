@@ -163,6 +163,9 @@ class geniex_ModelConfig(Structure):
         ('spec_n_min', c_int32),
         ('spec_p_min', c_float),
         ('power_mode', c_uint32),
+        ('load_mode', c_char_p),
+        ('lazy_mode', c_char_p),
+        ('no_repack', c_bool),
     ]
 
 
@@ -246,6 +249,7 @@ class geniex_LlmForwardLogitsInput(Structure):
         ('input_ids_count', c_int32),
         ('all_positions', c_bool),
         ('top_n', c_int32),  # 0: full vocab per row. >0: keep only the top-N logits per row.
+        ('prompt_utf8', c_char_p),
     ]
 
 

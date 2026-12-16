@@ -110,7 +110,7 @@ func RootCmd() *cobra.Command {
 	}
 	rootCmd.PersistentFlags().StringVarP(&dataDir, "data-dir", "", "", "Custom data directory (env: GENIEX_DATADIR)")
 	viper.BindPFlag("datadir", rootCmd.PersistentFlags().Lookup("data-dir"))
-	rootCmd.PersistentFlags().String("log", "none", "Log level: none, error, warn, info, debug, trace (env: GENIEX_LOG)")
+	rootCmd.PersistentFlags().String("log", "error", "Log level: none, error, warn, info, debug, trace (env: GENIEX_LOG)")
 	viper.BindPFlag("log", rootCmd.PersistentFlags().Lookup("log"))
 	rootCmd.PersistentFlags().BoolVarP(&verbose, "verbose", "", false, "Enable verbose output")
 	rootCmd.PersistentFlags().BoolVarP(&skipUpdate, "skip-update", "", false, "Skip checking for updates")
@@ -160,7 +160,7 @@ func checkAudioDependency() {
 // main is the entry point that executes the root command.
 func main() {
 	// Honor GENIEX_LOG for early logs; the SDK callback is set later once --log
-	// is parsed. Setting it here (default "none") would null its built-in handler.
+	// is parsed.
 	common.ApplySlog()
 	common.EnableUTF8Console()
 

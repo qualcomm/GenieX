@@ -153,6 +153,25 @@ enable_testing()
 #   per-model (upstream only reads it once, from GGML_HEXAGON_POWER_MODE, at
 #   backend-registry construction). See
 #   sdk/plugins/llama_cpp/src/htp_session.cpp for the caller.
+# * llama-hexagon-drop-batch-on-mmap-failure.patch drops the pending op batch when
+#   fastrpc_mmap of its buffers fails. Otherwise ~llama_context's synchronize
+#   retries the mapping and throws out of a destructor, so the plugin's NPU
+#   ubatch fallback (warmup_with_ubatch_fallback) aborts instead of retrying.
+#   It also signals the cross-session fences in the dropped batch, or a peer
+#   HTP session of a layer split waits on them forever.
+# * llama-hexagon-remap-on-mmap-failure.patch unmaps a session's buffers and maps
+#   them again largest first when one fails to map. Buffers map lazily per op
+#   batch, so a large one first used late (the output weight) can find the IOVA
+#   space fragmented although everything fits in that order (Qwen3.5-4B on both
+#   IQ9 NPUs at n_ubatch 1024).
+# * llama-hexagon-no-pipeline-parallel.patch reports no event support, so
+#   llama.cpp keeps pipeline parallelism off. Its four input copies per split
+#   make an IQ9 layer split map most of each peer's compute buffer into the
+#   first session over the first few requests, past what the NPU ubatch
+#   fallback's warmup mapped (Gemma4-E4B at n_ubatch 1024 failed mid-request).
+# * llama-hexagon-mmap-error-detail.patch puts the session, buffer size, FastRPC
+#   error and errno in the fastrpc_mmap exception text. Callers see only the
+#   exception ("creating llm error: ..."), not the backend's own error log.
 # * llama-opencl-adreno-cpy-constreg.patch works around an Adreno OpenCL
 #   compiler crash: kernel_cpy_f32_f32_pack's min(ne00, get_local_size(0))
 #   emits an IMINrr with two constant-class operands, which the driver's
@@ -174,19 +193,29 @@ enable_testing()
 #   GEMV to the 1row kernel when CL_KERNEL_WORK_GROUP_SIZE is below the 64x16
 #   work-group it launches. Adreno 663 caps it at 896, so clEnqueueNDRangeKernel
 #   returned -54 and aborted gemma-4 on IQ-9075.
+# * llama-opencl-adreno-q6k-tiled-wgsize.patch keeps Q6_K lm_head/token_embd off
+#   the tiled layout when the tiled GEMV/GEMM kernels' CL_KERNEL_WORK_GROUP_SIZE
+#   is below the 64x4 work-group they launch. Adreno 830 (compiler E031.47.18.47)
+#   caps the tiled GEMM at 192, so a multi-row Q6_K lm_head returned -54 from
+#   clEnqueueNDRangeKernel; SM8750 phones abort the same way in GPU warmup.
 if(GENIEX_PLUGIN_LLAMA_CPP)
     set(_LLAMA_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/../third-party/llama.cpp")
     set(_LLAMA_PATCHES)
     if(GGML_HEXAGON)
         list(APPEND _LLAMA_PATCHES
             "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-release-sessions.patch"
-            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-power-mode-setter.patch")
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-power-mode-setter.patch"
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-drop-batch-on-mmap-failure.patch"
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-remap-on-mmap-failure.patch"
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-no-pipeline-parallel.patch"
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-mmap-error-detail.patch")
     endif()
     if(GGML_OPENCL)
         list(APPEND _LLAMA_PATCHES
             "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-opencl-adreno-cpy-constreg.patch"
             "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-opencl-adreno-xmem-gemm-off.patch"
-            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-opencl-adreno-f16-mrow-wgsize.patch")
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-opencl-adreno-f16-mrow-wgsize.patch"
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-opencl-adreno-q6k-tiled-wgsize.patch")
     endif()
     find_package(Git QUIET REQUIRED)
     foreach(_LLAMA_PATCH ${_LLAMA_PATCHES})

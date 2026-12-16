@@ -119,7 +119,11 @@ func (d *HTTPDownloader) DownloadChunk(ctx context.Context, reqURL string, offse
 			default:
 			}
 			if retry > 0 {
-				time.Sleep(time.Duration(baseDelay) * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(time.Duration(baseDelay) * time.Millisecond):
+				}
 			}
 			resp.Reset()
 			if err := d.Client.Do(req, resp); err != nil {
@@ -145,6 +149,10 @@ func (d *HTTPDownloader) DownloadChunk(ctx context.Context, reqURL string, offse
 
 		if resp.StatusCode() != fasthttp.StatusPartialContent && resp.StatusCode() != fasthttp.StatusOK {
 			return fmt.Errorf("unexpected status code: %d", resp.StatusCode())
+		}
+
+		if resp.StatusCode() == fasthttp.StatusOK && (offset > 0 || limit > 0) {
+			return fmt.Errorf("server ignored Range: got 200 instead of 206")
 		}
 
 		_, err := writer.Write(resp.Body())

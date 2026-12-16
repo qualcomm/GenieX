@@ -41,6 +41,20 @@ func newQwen35ToolCall() *qwen35ToolCall {
 
 func (t *qwen35ToolCall) parse(s string) []toolCallFn { return parseQwen35ToolCalls(s) }
 
+// qwen35BareToolCall is the same call without its opening `<tool_call>`, which
+// Qwen3-Coder sometimes drops while still closing with `</tool_call>`. The region
+// starts at `<function=`, as llama.cpp's trigger does; `<function` alone is too
+// common in prose and code.
+type qwen35BareToolCall struct {
+	markerFormat
+}
+
+func newQwen35BareToolCall() *qwen35BareToolCall {
+	return &qwen35BareToolCall{newMarkerFormat(qwen35FuncOpen, "</tool_call>")}
+}
+
+func (t *qwen35BareToolCall) parse(s string) []toolCallFn { return parseQwen35ToolCalls(s) }
+
 // parseQwen35ToolCalls returns every function tag in s. A tag left open counts only
 // once an argument has closed, so a call the model cut short is still recovered
 // without reading prose that mentions the tag as one.

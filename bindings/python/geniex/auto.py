@@ -268,9 +268,16 @@ def _build_model_config(plugin_id: str | None, n_ctx: int, n_gpu_layers: int, **
         'spec_n_max',
         'spec_n_min',
     }
-    _bool_fields = {'enable_thinking'}
+    _bool_fields = {'enable_thinking', 'no_repack'}
     _float_fields = {'spec_p_min'}
-    _str_fields = {'chat_template_path', 'chat_template_content', 'spec_type', 'spec_draft_model'}
+    _str_fields = {
+        'chat_template_path',
+        'chat_template_content',
+        'spec_type',
+        'spec_draft_model',
+        'load_mode',
+        'lazy_mode',
+    }
     for k, v in kwargs.items():
         if k in _int_fields:
             setattr(cfg, k, int(v))

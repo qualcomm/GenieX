@@ -5,6 +5,8 @@ package downloader
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestSameHost(t *testing.T) {
@@ -201,6 +204,64 @@ func TestDownloadChunk_HonorsHTTPProxyEnv(t *testing.T) {
 			}
 			if buf.String() != "proxy" {
 				t.Errorf("body = %q, want %q", buf.String(), "proxy")
+			}
+		})
+	}
+}
+
+// Cancelling the context must stop a download that is waiting between retries.
+func TestDownloadChunk_CancelDuringRetryWait(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			conn.Close()
+		}
+	}))
+	defer srv.Close()
+
+	d := NewDownloader()
+	d.retryDelayMs = 30000
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(200*time.Millisecond, cancel)
+
+	start := time.Now()
+	err := d.DownloadChunk(ctx, srv.URL, 0, 5, io.Discard)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("returned after %v, want shortly after cancel", elapsed)
+	}
+}
+
+func TestDownloadChunk_ServerIgnoresRange(t *testing.T) {
+	const full = "0123456789"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(full))
+	}))
+	defer srv.Close()
+
+	cases := []struct {
+		name          string
+		offset, limit int64
+		want          string
+		wantErr       bool
+	}{
+		{"whole file", 0, 0, full, false},
+		{"first chunk", 0, 5, "", true},
+		{"middle chunk", 3, 4, "", true},
+		{"open ended from offset", 6, 0, "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			err := NewDownloader().DownloadChunk(t.Context(), srv.URL, c.offset, c.limit, &buf)
+			if (err != nil) != c.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, c.wantErr)
+			}
+			if buf.String() != c.want {
+				t.Errorf("chunk = %q, want %q", buf.String(), c.want)
 			}
 		})
 	}

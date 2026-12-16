@@ -42,6 +42,8 @@ _LLM = primary('llama_cpp_llm')
 _VLM = primary('llama_cpp_vlm')
 _MTP_TARGET = primary('llama_cpp_mtp_target')
 _MTP_QWEN35 = primary('llama_cpp_mtp_qwen35')
+_DSPARK_TARGET = primary('llama_cpp_dspark_target')
+_DSPARK_DRAFT = primary('llama_cpp_dspark_draft')
 _LLM_MATRIX = matrix('llama_cpp_llm')
 _VLM_MATRIX = matrix('llama_cpp_vlm')
 # Scored against a cpu reference run of the primary model, so not matrix-driven.
@@ -429,6 +431,26 @@ def test_llm_generate_input_embd(llama_cpp_llm_paths, device_map):
 
 
 @pytest.mark.llm
+@pytest.mark.parametrize('device_map', ['cpu'])
+def test_llm_forward_logits_prompt(llama_cpp_llm_paths, device_map):
+    prompt = 'The capital of France is'
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        _LLM.id,
+        precision=_LLM.precision,
+        device_map=device_map,
+    ) as llm:
+        n_prompt = llm.generate(prompt, max_new_tokens=1, temperature=GREEDY_TEMPERATURE, seed=0).profile.prompt_tokens
+        rows = llm.forward_logits(prompt=prompt, all_positions=True)
+        last = llm.forward_logits(prompt=prompt)
+        with pytest.raises(ValueError):
+            llm.forward_logits()
+    assert len(rows) == n_prompt
+    assert len(last) == 1
+    assert len(last[0]) == len(rows[0])
+    assert last[0] == pytest.approx(rows[-1], abs=1e-3)
+
+
+@pytest.mark.llm
 @pytest.mark.nightly
 @pytest.mark.parametrize('device_map', ['npu'])
 @pytest.mark.skipif(_IS_QCS9075M, reason='draft-mtp not yet supported upstream on QCS9075M / HTP')
@@ -448,6 +470,39 @@ def test_mtp_multi_turn(llama_cpp_mtp_paths, device_map):
     assert (
         'alice' in replies[-1].lower()
     ), f'device_map={device_map!r} expected reply to recall "Alice", got={replies[-1]!r}'
+
+
+@pytest.mark.llm
+@pytest.mark.nightly
+def test_dspark_generation(llama_cpp_dspark_paths):
+    target_path = llama_cpp_dspark_paths['target'].model_path
+    draft_path = llama_cpp_dspark_paths['draft'].model_path
+    prompt = 'The capital of France is'
+    generation = dict(
+        max_new_tokens=32,
+        temperature=GREEDY_TEMPERATURE,
+        seed=LLM_QUALITY_SEED,
+    )
+
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        target_path,
+        model_name=_DSPARK_TARGET.id,
+        device_map='llama_cpp:cpu',
+    ) as plain:
+        expected = plain.generate(prompt, **generation).text
+
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        target_path,
+        model_name=_DSPARK_TARGET.id,
+        device_map='llama_cpp:cpu',
+        spec_type='draft-dspark',
+        spec_draft_model=draft_path,
+        spec_n_max=15,
+    ) as llm:
+        out = llm.generate(prompt, **generation)
+
+    assert out.profile.draft_n_total > 0, 'DSpark was not active'
+    assert out.text == expected, 'DSpark output differs from plain greedy decoding'
 
 
 @pytest.mark.llm
@@ -715,6 +770,33 @@ def test_mtmd_markers(llama_cpp_vlm_paths, test_image, quality_image, device_map
         assert 'describe the picture' in prompt
     assert _MEDIA_MARKER not in text_only
     assert 'plain text, no image' in text_only
+
+
+@pytest.mark.vlm
+@pytest.mark.parametrize('device_map', ['cpu'])
+def test_mtmd_markers_keep_content_order(llama_cpp_vlm_paths, test_image, quality_image, device_map):
+    # Interleaved text (e.g. per-frame video timestamps) must stay next to its media.
+    content = [
+        {'type': 'text', 'text': 'Frame A:'},
+        {'type': 'image', 'image': test_image},
+        {'type': 'text', 'text': 'Frame B:'},
+        {'type': 'image', 'image': quality_image},
+        {'type': 'text', 'text': 'compare them'},
+    ]
+    with geniex.AutoModelForVision2Seq.from_pretrained(
+        _VLM.id,
+        precision=_VLM.precision,
+        device_map=device_map,
+    ) as vlm:
+        prompt = vlm.tokenizer.apply_chat_template(
+            [{'role': 'user', 'content': content}],
+            tokenize=False,
+            add_generation_prompt=True,
+        )
+    first = prompt.index(_MEDIA_MARKER)
+    second = prompt.index(_MEDIA_MARKER, first + len(_MEDIA_MARKER))
+    assert prompt.count(_MEDIA_MARKER) == 2, prompt
+    assert prompt.index('Frame A:') < first < prompt.index('Frame B:') < second < prompt.index('compare them'), prompt
 
 
 @pytest.mark.vlm

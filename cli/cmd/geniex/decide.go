@@ -122,6 +122,7 @@ func decide() *cobra.Command {
 				RuntimeID: paths.RuntimeID, DeviceID: deviceID, VitDeviceID: vitComputeUnit,
 				Config: geniex_sdk.ModelConfig{
 					NCtx: resolvedNCtx, NBatch: batch, NUbatch: ubatch, NGpuLayers: resolvedNgl, PowerMode: resolvedPower,
+					LoadMode: loadMode, LazyMode: lazyMode, NoRepack: noRepack,
 				},
 			})
 			if err != nil {
@@ -154,6 +155,7 @@ func decide() *cobra.Command {
 			ModelPath: paths.ModelPath, RuntimeID: paths.RuntimeID, DeviceID: deviceID,
 			Config: geniex_sdk.ModelConfig{
 				NCtx: resolvedNCtx, NBatch: batch, NUbatch: ubatch, NGpuLayers: resolvedNgl, PowerMode: resolvedPower,
+				LoadMode: loadMode, LazyMode: lazyMode, NoRepack: noRepack,
 			},
 		})
 		if err != nil {

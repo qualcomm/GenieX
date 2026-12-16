@@ -60,6 +60,16 @@ import Feedback from "/snippets/page-feedback.mdx";
   </Accordion>
 </AccordionGroup>
 
+## **Windows**
+
+<AccordionGroup>
+  <Accordion title="NPU or GPU backend fails to initialize (`GGML_ASSERT(device)`, backend aborted)">
+    Usually a stale Hexagon NPU or Adreno GPU driver — the backend can fail to open a device session against a driver that predates the current GenieX release. Update both drivers to the latest version and reboot: see [CLI Install → Update NPU and GPU drivers](/en/run/cli/install#update-npu-and-gpu-drivers).
+
+    Run with `--log info` (see [Logging](/en/run/cli/reference#logging)) to confirm which backend failed before updating.
+  </Accordion>
+</AccordionGroup>
+
 ## **Linux**
 
 <AccordionGroup>

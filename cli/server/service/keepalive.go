@@ -221,6 +221,7 @@ func keepAliveGet[T any](name string, param types.ModelParam, session utils.Sess
 		State:   StateLoading,
 	})
 
+	cfg := config.Get()
 	// param already carries the resolved NCtx/NGpuLayers/DeviceID; no further
 	// resolution needed here.
 	var t keepable
@@ -247,6 +248,9 @@ func keepAliveGet[T any](name string, param types.ModelParam, session utils.Sess
 				SpecNMin:       param.Spec.NMin,
 				SpecPMin:       param.Spec.PMin,
 				PowerMode:      param.PowerMode,
+				LoadMode:       cfg.LoadMode,
+				LazyMode:       cfg.LazyMode,
+				NoRepack:       cfg.NoRepack,
 			},
 			RuntimeID: paths.RuntimeID,
 		})
@@ -260,6 +264,9 @@ func keepAliveGet[T any](name string, param types.ModelParam, session utils.Sess
 				NCtx:       param.NCtx,
 				NGpuLayers: param.NGpuLayers,
 				PowerMode:  param.PowerMode,
+				LoadMode:   cfg.LoadMode,
+				LazyMode:   cfg.LazyMode,
+				NoRepack:   cfg.NoRepack,
 			},
 			RuntimeID: paths.RuntimeID,
 		})

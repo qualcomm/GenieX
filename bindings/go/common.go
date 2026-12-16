@@ -463,6 +463,9 @@ type ModelConfig struct {
 	SpecNMin            int32
 	SpecPMin            float32
 	PowerMode           PowerMode
+	LoadMode            string
+	LazyMode            string
+	NoRepack            bool
 }
 
 // fillC writes mc into an embedded C struct; pair with freeCModelConfig to
@@ -485,6 +488,9 @@ func (mc ModelConfig) fillC(out *C.geniex_ModelConfig) {
 		spec_n_min:            C.int32_t(mc.SpecNMin),
 		spec_p_min:            C.float(mc.SpecPMin),
 		power_mode:            C.geniex_PowerMode(mc.PowerMode),
+		load_mode:             cStringIfSet(mc.LoadMode),
+		lazy_mode:             cStringIfSet(mc.LazyMode),
+		no_repack:             C.bool(mc.NoRepack),
 	}
 }
 
@@ -496,6 +502,8 @@ func freeCModelConfig(c *C.geniex_ModelConfig) {
 	cFreeIfSet(unsafe.Pointer(c.chat_template_content))
 	cFreeIfSet(unsafe.Pointer(c.spec_type))
 	cFreeIfSet(unsafe.Pointer(c.spec_draft_model))
+	cFreeIfSet(unsafe.Pointer(c.load_mode))
+	cFreeIfSet(unsafe.Pointer(c.lazy_mode))
 }
 
 // LCOV_EXCL_STOP

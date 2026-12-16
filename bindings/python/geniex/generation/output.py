@@ -86,6 +86,11 @@ class GenerateOutput:
 
     @classmethod
     def from_raw(cls, full_text: str, profile: ProfileData) -> 'GenerateOutput':
+        # Templates such as LFM3 and MiniCPM5 end the prompt with <think>, so
+        # the completion starts mid-thought and only carries the closer.
+        head, closer, tail = full_text.partition('</think>')
+        if closer and '<think>' not in head:
+            return cls(text=tail.strip(), thinking=head.strip(), profile=profile)
         thinking: str | None = None
         text = full_text
         m = _THINK_RE.search(full_text)

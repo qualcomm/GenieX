@@ -4,6 +4,7 @@
 package common
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -134,36 +135,37 @@ var (
 var errorHints = []struct {
 	sentinel error
 	hint     string
+	level    slog.Level
 }{
-	{geniex_sdk.ErrCommonParamNotSupported, hintParamNotSupported},
-	{geniex_sdk.ErrCommonNotSupport, hintNotSupport},
-	{geniex_sdk.ErrCommonModelLoad, hintModelLoad},
-	{geniex_sdk.ErrCommonPluginLoad, hintPluginLoad},
-	{geniex_sdk.ErrCommonPluginInvalid, hintPluginInvalid},
-	{geniex_sdk.ErrLlmGenerationPromptTooLong, hintPromptTooLong},
-	{geniex_sdk.ErrLlmTokenizationContextLength, hintContextLength},
-	{geniex_sdk.ErrCommonAuth, hintHubAuthRequired},
-	{geniex_sdk.ErrCommonHubModelNotFound, hintModelNotFound},
-	{geniex_sdk.ErrCommonRateLimited, hintRateLimited},
-	{geniex_sdk.ErrCommonHubServer, hintHubUnreachable},
-	{geniex_sdk.ErrCommonNetwork, hintHubUnreachable},
-	{ErrServerUnreachable, hintServerUnreachable},
-	{ErrPrecisionNotFound, hintPrecisionNotFound},
-	{ErrCPUUnsupported, hintCPUUnsupported},
+	{geniex_sdk.ErrCommonParamNotSupported, hintParamNotSupported, slog.LevelWarn},
+	{geniex_sdk.ErrCommonNotSupport, hintNotSupport, slog.LevelError},
+	{geniex_sdk.ErrCommonModelLoad, hintModelLoad, slog.LevelError},
+	{geniex_sdk.ErrCommonPluginLoad, hintPluginLoad, slog.LevelError},
+	{geniex_sdk.ErrCommonPluginInvalid, hintPluginInvalid, slog.LevelError},
+	{geniex_sdk.ErrLlmGenerationPromptTooLong, hintPromptTooLong, slog.LevelWarn},
+	{geniex_sdk.ErrLlmTokenizationContextLength, hintContextLength, slog.LevelWarn},
+	{geniex_sdk.ErrCommonAuth, hintHubAuthRequired, slog.LevelWarn},
+	{geniex_sdk.ErrCommonHubModelNotFound, hintModelNotFound, slog.LevelWarn},
+	{geniex_sdk.ErrCommonRateLimited, hintRateLimited, slog.LevelWarn},
+	{geniex_sdk.ErrCommonHubServer, hintHubUnreachable, slog.LevelWarn},
+	{geniex_sdk.ErrCommonNetwork, hintHubUnreachable, slog.LevelWarn},
+	{ErrServerUnreachable, hintServerUnreachable, slog.LevelWarn},
+	{ErrPrecisionNotFound, hintPrecisionNotFound, slog.LevelWarn},
+	{ErrCPUUnsupported, hintCPUUnsupported, slog.LevelError},
 }
 
-// PrintError renders err for the user on stderr in the theme's error style
-// and logs the raw wrapped error via slog so the cause chain remains visible
-// in the log stream. If err matches a known sentinel, the friendly hint is
-// shown; otherwise the raw error message is shown.
+// PrintError renders err for the user on stderr in the theme's error style.
+// If err matches a known sentinel, the raw wrapped error is logged at the
+// sentinel's level and the friendly hint is printed last; otherwise the raw
+// error message is shown.
 func PrintError(err error) {
 	if err == nil {
 		return
 	}
-	slog.Error("cli error", "err", err)
 	theme := render.GetTheme()
 	for _, h := range errorHints {
 		if errors.Is(err, h.sentinel) {
+			slog.Log(context.Background(), h.level, "cli error", "err", err)
 			fmt.Fprintln(os.Stderr, theme.Error.Sprint(h.hint))
 			return
 		}

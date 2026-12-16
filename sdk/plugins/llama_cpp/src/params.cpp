@@ -13,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "common.h"
@@ -55,11 +56,46 @@ int resolve_n_threads(int requested, int cap = 0) {
     return cap > 0 ? std::min(n, cap) : n;
 }
 
-llama_model_params build_model_params(const geniex_ModelConfig& config, Device device) {
+namespace {
+
+template <typename E>
+using ModeNames = std::pair<std::string_view, E>;
+
+constexpr ModeNames<llama_load_mode> kLoadModes[] = {
+    {"none", LLAMA_LOAD_MODE_NONE},
+    {"mmap", LLAMA_LOAD_MODE_MMAP},
+    {"mlock", LLAMA_LOAD_MODE_MLOCK},
+    {"mmap+mlock", LLAMA_LOAD_MODE_MMAP_MLOCK},
+    {"dio", LLAMA_LOAD_MODE_DIRECT_IO},
+    {"auto", LLAMA_LOAD_MODE_AUTO},
+};
+
+constexpr ModeNames<llama_lazy_mode> kLazyModes[] = {
+    {"off", LLAMA_LAZY_MODE_OFF},
+    {"auto", LLAMA_LAZY_MODE_AUTO},
+    {"on", LLAMA_LAZY_MODE_ON},
+};
+
+// Leaves *mode untouched when name is NULL or empty; false when name is not in modes.
+template <typename E, size_t N>
+bool parse_mode(const ModeNames<E> (&modes)[N], const char* name, E* mode) {
+    if (!name || name[0] == '\0') return true;
+    for (const auto& [key, value] : modes) {
+        if (key == name) {
+            *mode = value;
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+std::optional<llama_model_params> build_model_params(const geniex_ModelConfig& config, Device device) {
     static const bool mmap_matrix[3][3] = {
-        {true, false, false},   // Linux
-        {false, false, false},  // Windows
-        {false, false, false}   // Android
+        {true, false, false},  // Linux
+        {true, false, false},  // Windows
+        {false, false, false}  // Android
     };
 
     bool use_mmap = mmap_matrix[static_cast<int>(kHostPlatform)][static_cast<int>(device)];
@@ -67,9 +103,20 @@ llama_model_params build_model_params(const geniex_ModelConfig& config, Device d
     llama_model_params mpar = llama_model_default_params();
     mpar.load_mode          = use_mmap ? LLAMA_LOAD_MODE_MMAP : LLAMA_LOAD_MODE_NONE;
     mpar.n_gpu_layers       = config.n_gpu_layers;
-    GENIEX_LOG_INFO("[Optimise] model params: n_gpu_layers={}, load_mode={}",
+    mpar.use_extra_bufts    = !config.no_repack;
+    if (!parse_mode(kLoadModes, config.load_mode, &mpar.load_mode)) {
+        GENIEX_LOG_ERROR("unrecognized load_mode: '{}' (none, mmap, mlock, mmap+mlock, dio, auto)", config.load_mode);
+        return std::nullopt;
+    }
+    if (!parse_mode(kLazyModes, config.lazy_mode, &mpar.lazy_mode)) {
+        GENIEX_LOG_ERROR("unrecognized lazy_mode: '{}' (off, auto, on)", config.lazy_mode);
+        return std::nullopt;
+    }
+    GENIEX_LOG_INFO("[Optimise] model params: n_gpu_layers={}, load_mode={}, lazy_mode={}, use_extra_bufts={}",
         mpar.n_gpu_layers,
-        llama_load_mode_name(mpar.load_mode));
+        llama_load_mode_name(mpar.load_mode),
+        static_cast<int>(mpar.lazy_mode),
+        mpar.use_extra_bufts);
     return mpar;
 }
 
@@ -96,8 +143,9 @@ std::optional<common_params_speculative> build_speculative_params(const geniex_M
 
 llama_context_params build_context_params(const geniex_ModelConfig& config, int32_t n_ctx_default, Device device,
     const common_params_speculative* spec, OutputReservation output_reservation) {
-    // Start NPU prefill at 1024 on every platform. If its compute buffer cannot be mapped,
-    // warmup_with_ubatch_fallback retries unset NPU batches at smaller sizes.
+    // NPU starts at 1024 everywhere. ggml-hexagon's per-ubatch buffers can fail to fastrpc_mmap at that size
+    // (model- and device-dependent, e.g. Gemma4-E4B on IQ9), and warmup_with_ubatch_fallback() halves it
+    // until they map. See qcom-ai-hub/geniex#1683.
     static const uint32_t ubatch_matrix[3][3] = {
         {2048, 512, 1024},  // Linux
         {2048, 512, 1024},  // Windows
@@ -164,7 +212,7 @@ llama_context_params build_context_params(const geniex_ModelConfig& config, int3
     return cpar;
 }
 
-void warmup_context(const llama_model* model, llama_context* ctx) {
+void warmup_context(const llama_model* model, llama_context* ctx, uint32_t n_tokens_min) {
     if (llama_model_has_encoder(model) || !llama_model_has_decoder(model)) return;
 
     const llama_vocab*       vocab = llama_model_get_vocab(model);
@@ -172,9 +220,10 @@ void warmup_context(const llama_model* model, llama_context* ctx) {
     if (llama_vocab_bos(vocab) != LLAMA_TOKEN_NULL) tokens.push_back(llama_vocab_bos(vocab));
     if (llama_vocab_eos(vocab) != LLAMA_TOKEN_NULL) tokens.push_back(llama_vocab_eos(vocab));
     if (tokens.empty()) tokens.push_back(0);
+    if (tokens.size() < n_tokens_min) tokens.resize(n_tokens_min, tokens.back());
 
     // llama_decode asserts n_tokens <= n_batch, so clamp like common_init_from_params does.
-    const auto n_tokens = std::min<size_t>(tokens.size(), llama_n_batch(ctx));
+    const auto n_tokens = std::min<size_t>({tokens.size(), llama_n_batch(ctx), llama_n_ctx(ctx)});
     if (llama_decode(ctx, llama_batch_get_one(tokens.data(), static_cast<int32_t>(n_tokens))) != 0) {
         GENIEX_LOG_WARN("model warmup decode failed");
     }
@@ -430,16 +479,56 @@ std::optional<std::vector<ggml_backend_dev_t>> resolve_devices(const char* devic
 }
 
 // IQ9: HTP0 row-splits across both NSPs (small models, mmproj), HTP1-HTP3 are single sessions on NSP0 and HTP4-HTP6
-// on NSP1, for layer-splitting models too large for one session.
-constexpr const char* kIq9HexagonDevices = "HTP0[0-1:0],HTP1[0:1],HTP2[0:2],HTP3[0:3],HTP4[1:1],HTP5[1:2],HTP6[1:3]";
+// on NSP1 (the >= 6 GiB splits), HTP7-HTP9 row-split across both NSPs like HTP0 (the 2-6 GiB split). An NSP opens
+// at most four sessions, and only the devices a load uses open one.
+constexpr const char* kIq9HexagonDevices =
+    "HTP0[0-1:0],HTP1[0:1],HTP2[0:2],HTP3[0:3],HTP4[1:1],HTP5[1:2],HTP6[1:3],HTP7[0-1:4],HTP8[0-1:5],HTP9[0-1:6]";
+constexpr const char* kIq9DualNspSplit = "HTP7,HTP8,HTP9";
+// IQ8: one NSP, opened as four sessions. HTP1-HTP3 take the layer split, HTP0 the small models and the mmproj.
+constexpr const char* kIq8HexagonDevices = "4";
+constexpr const char* kIq8Split          = "HTP1,HTP2,HTP3";
+constexpr uintmax_t   kIq8SplitBytes     = 3ull << 30;
+
+bool iq9_host() {
+    static const bool iq9 = [] {
+        char* chipset = nullptr;
+        geniex_model_detect_chipset(/*offline=*/1, &chipset);
+        const bool match = chipset && std::string_view(chipset) == "qualcomm-qcs9075";
+        if (chipset) geniex_free(chipset);
+        return match;
+    }();
+    return iq9;
+}
+
+namespace {
+
+bool iq8_host() {
+    static const bool iq8 = [] {
+        char* chipset = nullptr;
+        geniex_model_detect_chipset(/*offline=*/1, &chipset);
+        const bool match = chipset && std::string_view(chipset) == "qualcomm-qcs8275";
+        if (chipset) geniex_free(chipset);
+        return match;
+    }();
+    return iq8;
+}
+
+}  // namespace
+
+bool sm8650_host() {
+    static const bool sm8650 = [] {
+        char* chipset = nullptr;
+        geniex_model_detect_chipset(/*offline=*/1, &chipset);
+        const bool match = chipset && std::string_view(chipset) == "SM8650";
+        if (chipset) geniex_free(chipset);
+        return match;
+    }();
+    return sm8650;
+}
 
 const char* linux_hexagon_devices() {
-    if (!std::filesystem::exists("/dev/fastrpc-cdsp1")) return "2";
-    char* chipset = nullptr;
-    geniex_model_detect_chipset(/*offline=*/1, &chipset);
-    const bool iq9 = chipset && std::string_view(chipset) == "qualcomm-qcs9075";
-    if (chipset) geniex_free(chipset);
-    return iq9 ? kIq9HexagonDevices : "HTP0[0-1:0],HTP1[0-1:1]";
+    if (!std::filesystem::exists("/dev/fastrpc-cdsp1")) return iq8_host() ? kIq8HexagonDevices : "2";
+    return iq9_host() ? kIq9HexagonDevices : "HTP0[0-1:0],HTP1[0-1:1]";
 }
 
 bool iq9_hexagon_layout() {
@@ -448,6 +537,11 @@ bool iq9_hexagon_layout() {
 }
 
 namespace {
+
+bool iq8_hexagon_layout() {
+    const char* env = std::getenv("GGML_HEXAGON_DEVICES");
+    return env && std::strcmp(env, kIq8HexagonDevices) == 0 && iq8_host();
+}
 
 // Tensor size from GGUF metadata, 0 if absent.
 uint64_t gguf_tensor_bytes(const char* path, const char* name) {
@@ -462,9 +556,18 @@ uint64_t gguf_tensor_bytes(const char* path, const char* name) {
 
 }  // namespace
 
-Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, const char* model_path) {
-    Iq9NpuLayout layout;
-    if (!iq9_hexagon_layout() || !model_path) return layout;
+bool per_layer_embd_no_host(const char* model_path) {
+    if (!model_path) return false;
+    std::error_code ec;
+    const uintmax_t size = std::filesystem::file_size(model_path, ec);
+    if (!sm8650_host() && (ec || size < (4ull << 30))) return false;
+    return gguf_tensor_bytes(model_path, "per_layer_token_embd.weight") > 0;
+}
+
+NpuLayerSplit select_npu_layer_split(std::vector<ggml_backend_dev_t>& selection, const char* model_path) {
+    NpuLayerSplit layout;
+    const bool    iq9 = iq9_hexagon_layout();
+    if (!(iq9 || iq8_hexagon_layout()) || !model_path) return layout;
     // resolve_devices() output is null-terminated: plain `npu` is {HTP0, nullptr}.
     if (selection.size() != 2 || !selection[0] || std::strcmp(ggml_backend_dev_name(selection[0]), "HTP0") != 0) {
         return layout;
@@ -472,75 +575,64 @@ Iq9NpuLayout select_iq9_npu_devices(std::vector<ggml_backend_dev_t>& selection, 
 
     std::error_code ec;
     const uintmax_t size = std::filesystem::file_size(model_path, ec);
-    if (ec || size < (2ull << 30)) return layout;
-    // Keep the per-NSP grouping: alternating cdsp/cdsp1 between consecutive layers aborts with dsp-rsp
-    // INTERNAL-ERROR. Up to ~8 GiB (4B-13B Q4) two sessions per NSP fit and leave HTP0 to the mmproj; larger
-    // models (e.g. Qwen3-30B-A3B) need all seven.
-    const bool  all     = size >= (8ull << 30);
-    const char* devices = all ? "HTP0,HTP1,HTP2,HTP3,HTP4,HTP5,HTP6" : "HTP1,HTP2,HTP4,HTP5";
+    if (ec || size < (iq9 ? (2ull << 30) : kIq8SplitBytes)) return layout;
+    // Up to 6 GiB (4B-9B Q4) a three-way split over HTP7-HTP9 runs every layer on both NSPs at once and leaves HTP0
+    // to the mmproj. Past that its sessions run out of IOVA (Qwen3.5-9B Q6_K: fastrpc_mmap fails, the device can
+    // reboot), so 6-8 GiB take two single-NSP sessions per NSP and larger models (e.g. Qwen3-30B-A3B) all seven.
+    // Those keep the per-NSP grouping: alternating cdsp/cdsp1 between consecutive layers aborts with dsp-rsp
+    // INTERNAL-ERROR.
+    const bool  all     = iq9 && size >= (8ull << 30);
+    const char* devices = !iq9                   ? kIq8Split
+                          : all                  ? "HTP0,HTP1,HTP2,HTP3,HTP4,HTP5,HTP6"
+                          : size >= (6ull << 30) ? "HTP1,HTP2,HTP4,HTP5"
+                                                 : kIq9DualNspSplit;
     auto        split   = resolve_devices(devices);
     if (!split || split->empty()) return layout;
-    GENIEX_LOG_INFO("IQ9 NPU: {} MiB model, layer-splitting across {}", size >> 20, devices);
+    const char* board = iq9 ? "IQ9" : "IQ8";
+    GENIEX_LOG_INFO("{} NPU: {} MiB model, layer-splitting across {}", board, size >> 20, devices);
     selection = std::move(*split);
 
-    // These layer-split batch sizes improved prefill over the former Linux NPU default of 128
-    // (Qwen3-30B-A3B 4K prompt: 102 -> ~193 tok/s at 768; 4B/8B/9B: +10-15% at 512, larger is no faster).
-    // apply_iq9_npu_ubatch only raises smaller batches, so the 1024 default takes precedence.
     // On the seven-way split the last session also holds the output layer, whose ubatch x vocab logits buffer
     // (~450 MiB at 768 for Qwen3) no longer maps next to a full share of layers under GGML_HEXAGON_MBUF 64,64:
-    // give it 0.3 of a share. See qcom-ai-hub/geniex#1863.
-    layout.n_ubatch = all ? 768 : 512;
-    if (all) {
+    // give it 0.3 of a share. See qcom-ai-hub/geniex#1863. On IQ8 the output weight alone can be ~850 MiB
+    // (Qwen3.5-9B): next to a full share HTP3 fails to map, at 0.6 the three sessions come out even.
+    if (all || !iq9) {
         const size_t n_split = selection.size() - 1;  // drop the null terminator
         layout.tensor_split.assign(llama_max_devices(), 0.0f);
         std::fill_n(layout.tensor_split.begin(), n_split, 1.0f);
-        layout.tensor_split[n_split - 1] = 0.3f;
+        layout.tensor_split[n_split - 1] = all ? 0.3f : 0.6f;
     }
     // CPU-kept tensors go in the first session's host buffer; Gemma4-E2B/E4B per-layer embeddings (1.5-2.2 GiB)
     // don't fit there. Only those skip it: no_host hangs Qwen3.5-4B's 4K warmup.
     const uint64_t per_layer_embd = gguf_tensor_bytes(model_path, "per_layer_token_embd.weight");
     if (per_layer_embd > 0) {
-        GENIEX_LOG_INFO(
-            "IQ9 NPU: {} MiB of per-layer embeddings stay on the CPU, not in an HTP host buffer", per_layer_embd >> 20);
+        GENIEX_LOG_INFO("{} NPU: {} MiB of per-layer embeddings stay on the CPU, not in an HTP host buffer",
+            board,
+            per_layer_embd >> 20);
         layout.no_host = true;
     }
     return layout;
 }
 
-void apply_iq9_npu_ubatch(const Iq9NpuLayout& layout, const geniex_ModelConfig& config, const llama_model* model,
-    llama_context_params& cpar) {
-    if (layout.n_ubatch == 0 || config.n_ubatch > 0 || !model) return;
-    // The last session maps its compute buffer, logits rows included, as one block; past ~640 MiB that fails
-    // (Qwen3.5-9B's 248k vocab at 1024 needs ~970 MiB). Halve the ubatch until the logits rows fit.
-    constexpr uint64_t kMaxLogitsBytes = 640ull << 20;
-    const uint64_t     n_vocab         = static_cast<uint64_t>(llama_vocab_n_tokens(llama_model_get_vocab(model)));
-    uint32_t           ubatch          = std::min(layout.n_ubatch, cpar.n_batch);
-    auto               logits_bytes    = [&](uint32_t ub) {
-        const uint32_t rows = cpar.n_outputs_max > 0 ? std::min(ub, cpar.n_outputs_max) : ub;
-        return rows * n_vocab * sizeof(float);
-    };
-    while (ubatch > 128 && logits_bytes(ubatch) > kMaxLogitsBytes) ubatch /= 2;
-    if (ubatch <= cpar.n_ubatch) return;
-    GENIEX_LOG_INFO("IQ9 NPU: n_ubatch {} -> {} for the layer split", cpar.n_ubatch, ubatch);
-    cpar.n_ubatch = ubatch;
-}
-
-llama_context* warmup_with_ubatch_fallback(llama_model* model, llama_context* ctx, llama_context_params& cpar,
+bool warmup_with_ubatch_fallback(llama_model* model, llama_context*& ctx, llama_context_params& cpar,
     const geniex_ModelConfig& config, Device device, const Threadpools& pools) {
-    constexpr uint32_t kMinUbatch = 128;  // Minimum allocation fallback
+    constexpr uint32_t kMinUbatch = 128;
+    const bool         ladder     = device == Device::NPU && config.n_ubatch <= 0;
     for (;;) {
         try {
-            warmup_context(model, ctx);
-            return ctx;
+            // A two-token warmup can pass while a full ubatch still fails to map (Gemma4-E4B on IQ9 at 512), so the
+            // retry only helps if the warmup decodes as many tokens as a prefill chunk.
+            warmup_context(model, ctx, ladder ? cpar.n_ubatch : 0);
+            return true;
         } catch (const std::exception& e) {
-            if (device != Device::NPU || config.n_ubatch > 0 || cpar.n_ubatch <= kMinUbatch) throw;
+            if (!ladder || cpar.n_ubatch <= kMinUbatch) throw;
             const uint32_t failed = cpar.n_ubatch;
             cpar.n_ubatch         = std::max(kMinUbatch, cpar.n_ubatch / 2);
             GENIEX_LOG_WARN("NPU: warmup at n_ubatch {} failed ({}); retrying at {}", failed, e.what(), cpar.n_ubatch);
         }
         llama_free(ctx);
         ctx = llama_init_from_model(model, cpar);
-        if (!ctx) return nullptr;
+        if (!ctx) return false;
         pools.reattach(ctx);
     }
 }
@@ -597,6 +689,10 @@ ggml_backend_dev_t resolve_vision_device(const std::vector<ggml_backend_dev_t>& 
     for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
         ggml_backend_dev_t dev = ggml_backend_dev_get(i);
         if (!is_htp(dev)) continue;
+        // Next to the seven-way split, an HTP7-HTP9 session would be a fifth on each NSP (error 0x73).
+        if (iq9_hexagon_layout() &&
+            std::string_view(kIq9DualNspSplit).find(ggml_backend_dev_name(dev)) != std::string_view::npos)
+            continue;
         bool used_by_lm =
             std::any_of(lm_devices.begin(), lm_devices.end(), [&](ggml_backend_dev_t d) { return d == dev; });
         if (!used_by_lm) {

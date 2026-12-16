@@ -1,19 +1,5 @@
-diff --git a/ggml/src/ggml-opencl/ggml-opencl.cpp b/ggml/src/ggml-opencl/ggml-opencl.cpp
-index 65a5e6621..a132815e7 100644
---- a/ggml/src/ggml-opencl/ggml-opencl.cpp
-+++ b/ggml/src/ggml-opencl/ggml-opencl.cpp
-@@ -4523,6 +4523,9 @@ static void load_cl_kernels(ggml_backend_opencl_context *backend_ctx) {
-     {
-         std::string CL_gemv_compile_opts = std::string("-cl-std=") + opencl_c_std +
-                                        " -cl-mad-enable ";
-+        if (backend_ctx->adreno_gen == ADRENO_GPU_GEN::A6X) {
-+            CL_gemv_compile_opts += " -DADRENO_6XX_Q4K_CONSTREG_WORKAROUND=1";
-+        }
-         if (backend_ctx->has_vector_subgroup_broadcast) {
-             CL_gemv_compile_opts += " -DVECTOR_SUB_GROUP_BROADCAST ";
-         }
 diff --git a/ggml/src/ggml-opencl/kernels/add.cl b/ggml/src/ggml-opencl/kernels/add.cl
-index 509bf1734..3d72cb84a 100644
+index 509bf17..3d72cb8 100644
 --- a/ggml/src/ggml-opencl/kernels/add.cl
 +++ b/ggml/src/ggml-opencl/kernels/add.cl
 @@ -55,7 +55,14 @@ kernel void kernel_add(
@@ -33,10 +19,10 @@ index 509bf1734..3d72cb84a 100644
          *((global float *)(dst_ptr + i0*nb0)) = *((global float *)(src0_ptr + i0*nb00)) + *((global float *)(src1_ptr + i10*nb10));
      }
 diff --git a/ggml/src/ggml-opencl/kernels/cpy.cl b/ggml/src/ggml-opencl/kernels/cpy.cl
-index 18400d37f..aa982165c 100644
+index 656aa38..09ca9ed 100644
 --- a/ggml/src/ggml-opencl/kernels/cpy.cl
 +++ b/ggml/src/ggml-opencl/kernels/cpy.cl
-@@ -209,7 +209,12 @@ kernel void kernel_cpy_f32_f32_pack(
+@@ -199,7 +199,12 @@ kernel void kernel_cpy_f32_f32_pack(
      src0 = (global float*)((global char*)src0 + offset0);
      dst = (global float*)((global char*)dst + offsetd);
  
@@ -51,7 +37,7 @@ index 18400d37f..aa982165c 100644
      int rpw = lsz / tpr;               // rows per workgroup
      int lid = get_local_id(0);
 diff --git a/ggml/src/ggml-opencl/kernels/gemv_noshuffle_q4_k_f32.cl b/ggml/src/ggml-opencl/kernels/gemv_noshuffle_q4_k_f32.cl
-index 3dc30db58..b3d842789 100644
+index 3dc30db..b3d8427 100644
 --- a/ggml/src/ggml-opencl/kernels/gemv_noshuffle_q4_k_f32.cl
 +++ b/ggml/src/ggml-opencl/kernels/gemv_noshuffle_q4_k_f32.cl
 @@ -249,7 +249,12 @@ kernel void kernel_gemv_noshuffle_q4_k_f32(
@@ -93,3 +79,17 @@ index 3dc30db58..b3d842789 100644
  
      // Keep tail lanes active for subgroup ops, but read a valid weight row.
      uint gid_s = min(gid, LINE_STRIDE_A - 1);
+diff --git a/ggml/src/ggml-opencl/ops/mul_mat_adreno.cpp b/ggml/src/ggml-opencl/ops/mul_mat_adreno.cpp
+index 55997ab..c968002 100644
+--- a/ggml/src/ggml-opencl/ops/mul_mat_adreno.cpp
++++ b/ggml/src/ggml-opencl/ops/mul_mat_adreno.cpp
+@@ -2174,6 +2174,9 @@ void ggml_cl_load_kernels_mul_mat_adreno(ggml_backend_opencl_context * backend_c
+     {
+         std::string CL_gemv_compile_opts = std::string("-cl-std=") + opencl_c_std +
+                                        " -cl-mad-enable ";
++        if (backend_ctx->adreno_gen == ADRENO_GPU_GEN::A6X) {
++            CL_gemv_compile_opts += " -DADRENO_6XX_Q4K_CONSTREG_WORKAROUND=1";
++        }
+         if (backend_ctx->has_vector_subgroup_broadcast) {
+             CL_gemv_compile_opts += " -DVECTOR_SUB_GROUP_BROADCAST ";
+         }

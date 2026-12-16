@@ -1,0 +1,30 @@
+--- a/ggml/src/ggml-hexagon/ggml-hexagon.cpp
++++ b/ggml/src/ggml-hexagon/ggml-hexagon.cpp
+@@ -1,6 +1,7 @@
+ #define _USE_MATH_DEFINES
+ 
+ #include <assert.h>
++#include <errno.h>
+ #include <inttypes.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -495,12 +496,16 @@
+         }
+ 
+         if (err != 0) {
+-            GGML_LOG_ERROR("ggml-hex: %s buffer mapping failed : domain_id %d size %zu fd %d error 0x%08x\n", sess->c_name(),
+-                    sess->domain_id, size(), fd(), (unsigned) err);
++            const int errno_ = errno;
++            GGML_LOG_ERROR("ggml-hex: %s buffer mapping failed : domain_id %d size %zu fd %d error 0x%08x errno %d\n",
++                    sess->c_name(), sess->domain_id, size(), fd(), (unsigned) err, errno_);
+             if (!this->pinned) {
+                 GGML_LOG_ERROR("ggml-hex: %s possibly out of IOVA space, try --no-host\n", sess->c_name());
+             }
+-            throw std::runtime_error("ggml-hex: fastrpc_mmap failed (see log for details)");
++            char msg[160];
++            snprintf(msg, sizeof(msg), "ggml-hex: %s fastrpc_mmap failed : size %zu error 0x%08x errno %d (%s)",
++                    sess->c_name(), size(), (unsigned) err, errno_, strerror(errno_));
++            throw std::runtime_error(msg);
+         }
+ 
+         HEX_VERBOSE("ggml-hex: %s mapped buffer: base %p size %zu fd %d pinned %u extended %u\n",

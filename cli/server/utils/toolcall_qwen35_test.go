@@ -164,3 +164,66 @@ func TestQwen35ToolCallStream(t *testing.T) {
 		})
 	}
 }
+
+// The repro of #1479: Qwen3-Coder sometimes drops the opening `<tool_call>` and
+// still closes the call with `</tool_call>`. llama.cpp accepts `<function=NAME>` as
+// the opener too.
+func TestQwen35ToolCallStreamWithoutOpener(t *testing.T) {
+	call := "<function=read_file>\n<parameter=path>\nsrc/exampleScript.py\n</parameter>\n</function>\n"
+	want := []toolCallFn{{Name: "read_file", Arguments: `{"path":"src/exampleScript.py"}`}}
+	prose := "I will use the `read_file` tool.\n\n"
+
+	tests := []struct {
+		name      string
+		resp      string
+		wantText  string
+		wantCalls []toolCallFn
+	}{
+		{
+			name:      "the reply of #1479",
+			resp:      prose + call + "</tool_call>",
+			wantText:  prose,
+			wantCalls: want,
+		},
+		{
+			name:      "no content before",
+			resp:      call + "</tool_call>",
+			wantCalls: want,
+		},
+		{
+			name:      "content after the call",
+			resp:      call + "</tool_call> done",
+			wantText:  " done",
+			wantCalls: want,
+		},
+		{
+			name:      "parallel calls in one region",
+			resp:      call + call + "</tool_call>",
+			wantCalls: append(want, want...),
+		},
+		{
+			name:      "parallel calls, each closed",
+			resp:      call + "</tool_call>\n" + call + "</tool_call>",
+			wantText:  "\n",
+			wantCalls: append(want, want...),
+		},
+		{
+			// llama.cpp's grammar wants the close, the stream end is the fallback
+			name:      "no closing tag",
+			resp:      prose + call,
+			wantText:  prose,
+			wantCalls: want,
+		},
+		{
+			name:     "tag in prose stays prose",
+			resp:     "the tag is <function=name> in this template </tool_call>",
+			wantText: "the tag is <function=name> in this template </tool_call>",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			checkToolCallScanner(t, tt.resp, tt.wantText, tt.wantCalls, nil)
+		})
+	}
+}
