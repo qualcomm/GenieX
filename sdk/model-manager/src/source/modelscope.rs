@@ -7,8 +7,7 @@
 //! resolve (no `Content-Length`), so small documents use a plain GET and
 //! weight sizes come from the listing.
 
-use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use reqwest::Client;
@@ -34,7 +33,6 @@ pub struct ModelScopeSource {
     http: Client,
     transport: Arc<dyn HttpTransport>,
     hint: ManifestHint,
-    paths: OnceLock<HashMap<String, String>>,
 }
 
 impl ModelScopeSource {
@@ -65,7 +63,6 @@ impl ModelScopeSource {
             http: default_client()?,
             transport,
             hint,
-            paths: OnceLock::new(),
         })
     }
 
@@ -78,12 +75,7 @@ impl ModelScopeSource {
             .map_err(|e| Error::invalid_url(format!("ModelScope api for {}", self.repo), e))
     }
 
-    fn file_url(&self, name: &str) -> Result<Url> {
-        let path = self
-            .paths
-            .get()
-            .and_then(|p| p.get(name))
-            .map_or(name, String::as_str);
+    fn file_url(&self, path: &str) -> Result<Url> {
         self.endpoint
             .join(&format!(
                 "api/v1/models/{}/resolve/{}/{}",
@@ -155,8 +147,6 @@ struct ModelScopeFilesData {
 
 #[derive(Debug, Deserialize)]
 struct ModelScopeFile {
-    #[serde(rename = "Name", alias = "name", default)]
-    name: String,
     #[serde(rename = "Path", alias = "path", default)]
     path: String,
     #[serde(rename = "Size", alias = "size", default)]
@@ -182,22 +172,14 @@ impl ModelSource for ModelScopeSource {
             }
         }
 
-        // Downloads address the real path; the manifest and disk stay flat, so
-        // a basename repeated in subdirectories keeps only its last entry.
-        let mut by_name: HashMap<String, (String, i64)> = HashMap::new();
-        for f in parsed.data.map(|d| d.files).unwrap_or_default() {
-            if f.file_type.eq_ignore_ascii_case("tree") || f.name.is_empty() {
-                continue;
-            }
-            let path = if f.path.is_empty() { &f.name } else { &f.path };
-            by_name.insert(f.name.clone(), (path.clone(), f.size.unwrap_or(0) as i64));
-        }
-        let mut listing: Vec<(String, i64)> =
-            by_name.iter().map(|(n, (_, s))| (n.clone(), *s)).collect();
-        listing.sort();
-        let _ = self
-            .paths
-            .set(by_name.into_iter().map(|(n, (p, _))| (n, p)).collect());
+        let listing: Vec<(String, i64)> = parsed
+            .data
+            .map(|d| d.files)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|f| !f.file_type.eq_ignore_ascii_case("tree") && !f.path.is_empty())
+            .map(|f| (f.path, f.size.unwrap_or(0) as i64))
+            .collect();
 
         let manifest = resolve_manifest(self, &self.repo, &listing, &self.hint).await?;
         let files = files_for_manifest(&manifest, |name| {
@@ -315,40 +297,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn plan_skips_tree_entries_and_flattens_nested_paths() {
+    async fn plan_skips_tree_entries_and_keeps_repo_paths() {
         let plan = plan_for("org/Nested", &[("sub/model-Q4_0.gguf", b"w")], &["sub"])
             .await
             .unwrap();
         assert!(plan.manifest.model_file.contains_key("Q4_0"));
         assert_eq!(plan.files.len(), 1);
-        assert_eq!(plan.files[0].name, "model-Q4_0.gguf");
-        assert!(http_path(&plan, 0).ends_with("sub/model-Q4_0.gguf"));
+        assert_eq!(plan.files[0].name, "sub/model-Q4_0.gguf");
+        assert!(http_path(&plan, 0).ends_with("/master/sub/model-Q4_0.gguf"));
     }
 
     #[tokio::test]
-    async fn plan_keeps_one_entry_per_basename() {
+    async fn plan_skips_drafts_under_mtp_dir() {
         let plan = plan_for(
-            "org/Dup",
+            "unsloth/Qwen4-35B-A3B-GGUF",
             &[
-                ("a/model-Q4_0.gguf", b"short"),
-                ("b/model-Q4_0.gguf", b"longer body"),
-                ("tokenizer.json", b"{}"),
-                ("original/tokenizer.json", b"{}"),
+                ("MTP/dflash-Qwen4-35B-A3B-Q4_K_M.gguf", b"d"),
+                (
+                    "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+                    b"w",
+                ),
+                (
+                    "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+                    b"w",
+                ),
             ],
-            &[],
+            &["MTP", "UD-Q4_K_M"],
         )
         .await
         .unwrap();
-        let gguf: Vec<_> = plan
-            .files
-            .iter()
-            .filter(|f| f.name == "model-Q4_0.gguf")
-            .collect();
-        assert_eq!(gguf.len(), 1);
-        assert_eq!(gguf[0].size, 11);
-        assert!(
-            matches!(&gguf[0].bytes, BytesSource::Http { url, .. } if url.path().ends_with("b/model-Q4_0.gguf"))
-        );
+        let quants: Vec<_> = plan.manifest.model_file.keys().collect();
+        assert_eq!(quants, ["UD-Q4_K_M"]);
+        assert_eq!(plan.files.len(), 2);
     }
 
     #[tokio::test]
