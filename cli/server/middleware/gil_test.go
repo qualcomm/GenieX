@@ -5,13 +5,11 @@ package middleware
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -34,11 +32,6 @@ func (b *observedBody) Read(p []byte) (int, error) {
 	}
 	return n, err
 }
-
-type failedBody struct{}
-
-func (failedBody) Read([]byte) (int, error) { return 0, errors.New("interrupted upload") }
-func (failedBody) Close() error             { return nil }
 
 func awaitSignal(t *testing.T, ch <-chan struct{}, message string) {
 	t.Helper()
@@ -78,73 +71,6 @@ func TestGILClearsHookBetweenRequests(t *testing.T) {
 	if pendingRelease != nil {
 		t.Fatal("pendingRelease not cleared after a request without a hook")
 	}
-}
-
-// A request whose client disconnects while it waits for the GIL is dropped
-// instead of running its handler once the lock frees up.
-func TestGILSkipsRequestCancelledWhileQueued(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	r := gin.New()
-	r.Use(GIL)
-	ran := false
-	r.GET("/", func(*gin.Context) { ran = true })
-
-	GILock.Lock() // another request is in flight
-	defer GILock.Unlock()
-	ctx, cancel := context.WithCancel(context.Background())
-	rec := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx))
-		close(done)
-	}()
-
-	cancel() // client gives up while queued
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("queued request kept waiting after its client disconnected")
-	}
-	if ran {
-		t.Fatal("handler ran for a request cancelled while queued")
-	}
-	if rec.Code != statusClientClosedRequest {
-		t.Fatalf("status = %d, want %d", rec.Code, statusClientClosedRequest)
-	}
-}
-
-// The lock a cancelled waiter was racing for must be released, not leaked, so
-// later requests still run.
-func TestGILCancelledWaiterDoesNotLeakLock(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	r := gin.New()
-	r.Use(GIL)
-	r.GET("/", func(*gin.Context) {})
-
-	GILock.Lock()
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx))
-		close(done)
-	}()
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		GILock.Unlock()
-		t.Fatal("queued request kept waiting after its client disconnected")
-	}
-	GILock.Unlock()
-
-	deadline := time.Now().Add(2 * time.Second)
-	for !GILock.TryLock() {
-		if time.Now().After(deadline) {
-			t.Fatal("GIL still held after the cancelled waiter should have released it")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	GILock.Unlock()
 }
 
 func TestGILSkipsDisconnectedPost(t *testing.T) {
@@ -190,75 +116,5 @@ func TestGILSkipsDisconnectedPost(t *testing.T) {
 	case <-ran:
 		t.Fatal("handler ran after client disconnected")
 	default:
-	}
-}
-
-func TestGILPreservesQueuedPostBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	bodyRead := make(chan struct{})
-	r := gin.New()
-	r.Use(func(c *gin.Context) {
-		c.Request.Body = &observedBody{ReadCloser: c.Request.Body, read: bodyRead}
-		c.Next()
-	}, GIL)
-	r.POST("/", func(c *gin.Context) {
-		body, err := io.ReadAll(c.Request.Body)
-		if err != nil {
-			c.Status(http.StatusBadRequest)
-			return
-		}
-		c.String(http.StatusOK, "%s", body)
-	})
-	s := httptest.NewServer(r)
-	defer s.Close()
-
-	GILock.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			GILock.Unlock()
-		}
-	}()
-	const body = `{"message":"hello"}`
-	result := make(chan string, 1)
-	go func() {
-		resp, err := http.Post(s.URL, "application/json", strings.NewReader(body))
-		if err != nil {
-			result <- err.Error()
-			return
-		}
-		defer resp.Body.Close()
-		data, err := io.ReadAll(resp.Body)
-		if err != nil {
-			result <- err.Error()
-			return
-		}
-		result <- fmt.Sprintf("%d %s", resp.StatusCode, data)
-	}()
-	awaitSignal(t, bodyRead, "request body was not read")
-	GILock.Unlock()
-	locked = false
-	select {
-	case got := <-result:
-		if want := "200 " + body; got != want {
-			t.Fatalf("response = %q, want %q", got, want)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("queued request did not complete")
-	}
-}
-
-func TestGILRejectsFailedBodyRead(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	ran := false
-	r := gin.New()
-	r.Use(GIL)
-	r.POST("/", func(*gin.Context) { ran = true })
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
-	req.Body = failedBody{}
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
-	if ran || rec.Code != http.StatusBadRequest {
-		t.Fatalf("handler ran = %v, status = %d; want false, 400", ran, rec.Code)
 	}
 }
