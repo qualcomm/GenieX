@@ -4,6 +4,7 @@
 #include "params.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -241,10 +242,13 @@ ggml_threadpool_params build_threadpool_params(int n_threads, Device device) {
         {false, false, false},  // Windows
         {true, true, true}      // Android
     };
+    // kPollDefault keeps ggml's default (hybrid polling). 0 means no polling: the threads sleep between ops,
+    // which on Windows NPU/GPU saves CPU power at the same decode speed (see #1590).
+    constexpr uint32_t    kPollDefault      = UINT32_MAX;
     static const uint32_t poll_matrix[3][3] = {
-        {0, 1000, 1000},    // Linux
-        {0, 0, 0},          // Windows
-        {1000, 1000, 1000}  // Android
+        {kPollDefault, 1000, 1000},  // Linux
+        {kPollDefault, 0, 0},        // Windows
+        {1000, 1000, 1000}           // Android
     };
 
     uint32_t poll = poll_matrix[static_cast<int>(kHostPlatform)][static_cast<int>(device)];
@@ -263,7 +267,7 @@ ggml_threadpool_params build_threadpool_params(int n_threads, Device device) {
         tpp.strict_cpu = true;
     }
 
-    if (poll > 0) {
+    if (poll != kPollDefault) {
         tpp.poll = poll;
     }
 
