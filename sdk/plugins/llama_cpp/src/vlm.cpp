@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -166,8 +167,11 @@ int32_t LlamaVlm::create(const geniex_VlmCreateInput* input) {
             mparams.device   = nullptr;
             this->ctx_vision = mtmd_init_from_file(input->mmproj_path, this->model, mparams);
         }
-        // Continue even if vision context fails
-        if (this->ctx_vision) {
+        // Continue text-only if vision context fails, but say so: generate() then takes the text-only path.
+        if (!this->ctx_vision) {
+            GENIEX_LOG_ERROR(
+                "mtmd failed to load the mmproj ({}); continuing without vision or audio input", input->mmproj_path);
+        } else {
             this->supports_vision = mtmd_support_vision(this->ctx_vision);
             this->supports_audio  = mtmd_support_audio(this->ctx_vision);
             GENIEX_LOG_INFO("mmproj loaded: vision={}, audio={}", this->supports_vision, this->supports_audio);
@@ -701,11 +705,12 @@ int32_t LlamaVlm::generate(const geniex_VlmGenerateInput* input, geniex_VlmGener
 
             profiler.update_prompt_tokens(prompt_len);
 
+            // llama_batch_get_one leaves pos null, so give the tokens explicit positions after n_past.
+            // llama.cpp checks them against the KV cache and fails the decode if they don't follow on.
+            std::vector<llama_pos> positions(prompt_len);
+            std::iota(positions.begin(), positions.end(), static_cast<llama_pos>(this->n_past));
             llama_batch batch = llama_batch_get_one(prompt_tokens, prompt_len);
-            // Set positions based on current n_past
-            for (int i = 0; i < batch.n_tokens; ++i) {
-                batch.pos[i] = this->n_past + i;
-            }
+            batch.pos         = positions.data();
 
             profiler.prompt_start();
             int32_t decode_ret = llama_decode(this->ctx, batch);
