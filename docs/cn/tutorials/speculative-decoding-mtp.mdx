@@ -1,0 +1,140 @@
+---
+title: "使用 MTP 进行投机解码"
+description: "在 GenieX CLI 和本地服务器中，使用 Multi-Token Prediction 草稿模型加速 decode。"
+---
+
+import Feedback from "/snippets/page-feedback.mdx";
+
+投机解码（speculative decoding）能在不改变输出的前提下加速大模型。一个开销很小的**草稿模型（draft）**先提前提出若干 token，大的**目标模型（target）**在一次前向计算中把它们全部验证，被接受的前缀一次性提交。无论验证多少个 token，验证都只需一次前向计算，因此第一个之后被接受的 token 几乎是免费的——而且输出与目标模型单独生成的结果完全一致。
+
+**MTP（Multi-Token Prediction）**是效果最好的一种。它不使用单独训练、猜测会偏离目标模型的小模型，而是使用与目标模型*一起*训练、直接读取目标模型隐藏状态的预测头，因此提出的 token 与目标模型采样的分布相同。
+
+<Note>投机解码**仅支持 `llama_cpp`**，且**仅支持纯文本**。在 `qairt` 运行时上这些设置会被忽略并输出警告。若在多模态模型上启用，GenieX 会走 LLM 路径，并丢弃图片 / 音频内容，同时输出警告。</Note>
+
+## **第一步：下载模型对**
+
+MTP 需要一个针对**你所运行的目标模型本身**训练的草稿模型——不能随便换一个小 GGUF，不匹配的模型对会在加载时失败。
+
+| 角色 | 模型 |
+|---|---|
+| **目标模型** | `google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0` |
+| **草稿模型** | `RachidAR/gemma-4-26B-A4B-it-qat-assistant-q4_0-gguf:Q4_0` |
+
+```bash
+geniex pull google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0
+geniex pull RachidAR/gemma-4-26B-A4B-it-qat-assistant-q4_0-gguf:Q4_0
+```
+
+两个模型会同时驻留，因此请预留约 20 GB 的磁盘空间，以及足以同时容纳两者的内存。
+
+更轻量的选择是稠密的 **E4B** 模型。Google 的 QAT 草稿模型只以未量化的 safetensors 形式发布，因此由 `cascade-tech` 重新打包为 GGUF：
+
+| 角色 | 模型 |
+|---|---|
+| **目标模型** | `google/gemma-4-E4B-it-qat-q4_0-gguf:Q4_0` |
+| **草稿模型** | `cascade-tech/gemma-4-E4B-it-qat-q4_0-unquantized-assistant-gguf:Q4_0` |
+
+```bash
+geniex pull google/gemma-4-E4B-it-qat-q4_0-gguf:Q4_0
+geniex pull cascade-tech/gemma-4-E4B-it-qat-q4_0-unquantized-assistant-gguf:Q4_0
+```
+
+这一对合计不到 6 GB。
+
+## **第二步：用 `geniex infer` 运行**
+
+三个新标志即可启用——类型、草稿模型，以及提前起草多少个 token：
+
+```bash
+geniex infer google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0 --spec-type draft-mtp --draft-model RachidAR/gemma-4-26B-A4B-it-qat-assistant-q4_0-gguf:Q4_0 --draft-tokens 3
+```
+
+| 标志 | 默认值 | 作用 |
+|---|---|---|
+| `--spec-type` | *（关闭）* | 设为 `draft-mtp` 以启用 MTP。 |
+| `--draft-model` | — | 目录名 `org/repo[:precision]` 或本地 GGUF 路径。`draft-mtp` 必需。 |
+| `--draft-tokens` | `3` | 每次验证最多起草的 token 数。 |
+| `--draft-min` | `0` | 每次最少起草的 token 数。`0` = llama.cpp 默认值。 |
+| `--draft-p-min` | `0` | 置信度低于该值时草稿模型停止提出。`0` = llama.cpp 默认值。 |
+
+投机解码生效时，性能统计中会多出一行 `draft accept`——被接受的草稿 token 数与提出总数之比。看到这一行即可确认已启用：
+
+```text
+decode speed:   56.4 tok/s
+stop reason:    eos
+draft accept:   14/75 (18.7%)
+```
+
+同样的标志也适用于[第一步](#第一步：下载模型对)中的 E4B 模型对：
+
+```bash
+geniex infer google/gemma-4-E4B-it-qat-q4_0-gguf:Q4_0 --spec-type draft-mtp --draft-model cascade-tech/gemma-4-E4B-it-qat-q4_0-unquantized-assistant-gguf:Q4_0 --draft-tokens 3
+```
+
+```text
+decode speed:   13.4 tok/s
+stop reason:    eos
+draft accept:   153/225 (68.0%)
+```
+
+初始化失败不会中断运行：若无法创建草稿模型的上下文，GenieX 会输出 `speculative decoding setup failed; falling back to plain decoding`，并以正常速度继续。
+
+## **第三步：在本地服务器上使用**
+
+先启动服务器，再在请求体中带上 MTP 字段——投机解码是**按请求**配置的，因此 `geniex serve` 没有 `--spec-type` 标志。
+
+```bash
+geniex serve
+```
+
+`POST /v1/chat/completions` 以 `spec_*` 字段接受同样的三个设置，其余部分是标准的 OpenAI 兼容请求体：
+
+```json Request body {8-10}
+{
+  "model": "google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Hello! Briefly introduce yourself."
+    }
+  ],
+  "spec_type": "draft-mtp",
+  "spec_draft_model": "RachidAR/gemma-4-26B-A4B-it-qat-assistant-q4_0-gguf:Q4_0",
+  "spec_n_max": 3,
+  "nctx": 8192,
+  "max_completion_tokens": 2048,
+  "temperature": 0.8,
+  "top_p": 0.95,
+  "stream": false
+}
+```
+
+高亮的三个字段是唯一新增的内容。`spec_type` 用于启用 MTP；`spec_draft_model` 指定第一步中下载的草稿模型；`spec_n_max` 即 `--draft-tokens`。`spec_n_min` 和 `spec_p_min` 也可使用，分别对应 `--draft-min` 和 `--draft-p-min`。
+
+可将其直接粘贴到内置的 Swagger UI（`http://127.0.0.1:18181`）中试用——完整 API 参见[本地服务器](/cn/run/cli/local-server)。
+
+<Warning>**服务器从不自动下载草稿模型。**与 `geniex infer` 不同，它只使用已缓存的模型，缺少草稿模型会在请求过程中报错——请先完成[第一步](#第一步：下载模型对)。</Warning>
+
+<Note>`spec_*` 字段属于模型缓存键的一部分，修改其中任何一个都会在下一次请求时重建模型。一次运行中请保持不变。</Note>
+
+## **分散到多个 HTP 核心**
+
+在拥有多个 DSP 子系统的设备上（例如有四个 HTP 核心的骁龙 X2 Elite），可以向 `--compute` 传入逗号分隔的设备列表来分散负载。将 `GGML_HEXAGON_DEVICES` 设为设备 ID 的数量，让 Hexagon 后端打开所有设备（`GGML_HEXAGON_NDEV` 是它已弃用的旧名称）：
+
+```bash
+GGML_HEXAGON_DEVICES=4 geniex infer google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0 \
+  --compute HTP0,HTP1,HTP2,HTP3 \
+  --spec-type draft-mtp \
+  --draft-model RachidAR/gemma-4-26B-A4B-it-qat-assistant-q4_0-gguf:Q4_0
+```
+
+<Note>设备列表绕过 `npu` / `hybrid` 别名——`npu` 只固定使用 `HTP0`，而逗号分隔的列表会分散到所有列出的核心。`qairt` 模型会将设备列表强制转为 NPU 并输出警告。</Note>
+
+## **后续步骤**
+
+- [CLI 参考](/cn/run/cli/reference) — `geniex infer` 的所有标志。
+- [本地服务器](/cn/run/cli/local-server) — 完整的 OpenAI 兼容 API。
+
+<br />
+
+<Feedback />

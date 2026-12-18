@@ -169,7 +169,9 @@
             "group": "教程",
             "icon": "graduation-cap",
             "pages": [
-              "cn/tutorials/benchmarking"
+              "cn/tutorials/benchmarking",
+              "cn/tutorials/speculative-decoding-mtp",
+              "cn/tutorials/audio-input"
             ]
           },
           {

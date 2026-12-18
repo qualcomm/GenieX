@@ -1,0 +1,166 @@
+---
+title: "音频输入"
+description: "在 GenieX CLI、本地服务器和 Python SDK 中，用支持音频的 VLM 在设备端转写和理解音频。"
+---
+
+import Feedback from "/snippets/page-feedback.mdx";
+
+若视觉语言模型的多模态投影器（mmproj）带有 **conformer 音频编码器**，它就能同时接收音频、文本和图片。GenieX 通过 llama.cpp 的 mtmd（多模态）路径输入音频片段——与处理图片的机制相同——因此一轮对话可以混合文本、图片和音频。
+
+<Note>音频仅支持 **`llama_cpp`** 路径。QAIRT 模型包报告 `audio: false`，向 QAIRT 模型输入音频会失败并报 `GenieXError(-201201): Multimodal generation failed`。音频可在 `--compute npu` / `gpu` / `cpu` 上运行；在骁龙设备上默认且最快的是 NPU。</Note>
+
+## **第一步：下载支持音频的模型**
+
+是否支持音频不是一个元数据标记，而是要求 mmproj GGUF 中确实包含音频编码器。`google/gemma-4-E2B-it-qat-q4_0-gguf` 就带有：`Q4_0` 权重（约 3.1 GiB）和 conformer mmproj（约 0.9 GiB）会一起下载，合计约 4.0 GiB。
+
+```bash
+geniex pull google/gemma-4-E2B-it-qat-q4_0-gguf
+```
+
+下载下面示例要用的音频片段和图片：
+
+```bash
+curl -L -o jfk.wav https://github.com/ggml-org/whisper.cpp/raw/master/samples/jfk.wav
+curl -L -o landmark.jpg "https://images.pexels.com/photos/402028/pexels-photo-402028.jpeg?w=1024"
+```
+
+## **第二步：用 `geniex infer` 运行**
+
+在提示词中放入 `.wav` / `.mp3` 的**绝对**路径（或把文件拖入终端）。音频和图片路径会被自动识别，一条提示词可以同时包含两者：
+
+```bash
+geniex infer google/gemma-4-E2B-it-qat-q4_0-gguf \
+  -p "Describe the image and transcribe the audio. Image: /full/path/to/landmark.jpg Audio: /full/path/to/jfk.wav"
+```
+
+输出（在骁龙 X Elite 上以 `--compute npu` 验证）：
+
+```text
+**Image Description:**
+This is a scenic, panoramic photograph that features a traditional Japanese temple ... The overall mood of the image is serene and beautiful.
+
+**Audio Transcription:**
+"And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country."
+```
+
+### 用 `/mic` 从麦克风录音
+
+在交互式会话中（不带 `-p` 启动 `geniex infer <model>`），`/mic` 命令会录制一段音频并直接输入——手头没有音频文件时很方便。只有加载的模型支持音频时才会出现该命令。
+
+```text
+> /mic
+Recording is going on, press Ctrl-C to stop
+```
+
+按 `Ctrl-C` 停止录音；GenieX 会将其保存为临时 `.wav` 并进行转写。
+
+<Warning>
+`/mic` 需要 `PATH` 中有 **SoX**。若没有，GenieX 启动时会输出 `SoX is not installed, some features may not work`。安装方法：
+
+```bash
+sudo apt install sox       # Debian/Ubuntu
+sudo yum install sox       # RHEL/CentOS/Fedora
+sudo pacman -S sox         # Arch Linux
+```
+
+```powershell
+winget install --id=ChrisBagwell.SoX -e
+# then restart your terminal so sox is on PATH
+```
+</Warning>
+
+## **第三步：在本地服务器上使用**
+
+启动服务器，并发送 OpenAI 兼容的 `input_audio` 内容块。`input_audio.data` 支持与图片 URL 相同的三种格式——本地路径、HTTP/HTTPS URL 或 base64 data URL。一条消息可以混合 `image_url` 和 `input_audio`：
+
+```bash
+geniex serve
+```
+
+```bash
+curl http://127.0.0.1:18181/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "google/gemma-4-E2B-it-qat-q4_0-gguf",
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {"type": "text", "text": "Describe the image, then transcribe the audio."},
+          {"type": "image_url", "image_url": {"url": "/full/path/to/landmark.jpg"}},
+          {"type": "input_audio", "input_audio": {"data": "/full/path/to/jfk.wav"}}
+        ]
+      }
+    ],
+    "max_tokens": 256
+  }'
+```
+
+<Warning>**在 Docker 中运行？**本地路径是在**容器内**解析的。安装命令会把 `$PWD/data` 挂载到 `/data`——把文件放到那里并传入 `/data/jfk.wav`，或者改用 HTTP URL / base64 data URL，完全绕开文件系统。</Warning>
+
+完整的请求格式以及 Python `openai` 客户端的等价写法，参见[本地服务器](/cn/run/cli/local-server#vlm-请求)。
+
+## **第四步：在 Python SDK 中使用**
+
+用 `AutoModelForVision2Seq` 加载，并把路径传给 `generate(images=[...], audios=[...])`——一次调用可以同时包含两者。发送之前，可用 `capabilities()` 确认 mmproj 支持音频：
+
+```python
+import os
+from geniex import AutoModelForVision2Seq
+
+image_path = os.path.abspath("landmark.jpg")
+audio_path = os.path.abspath("jfk.wav")
+
+model = AutoModelForVision2Seq.from_pretrained(
+    "google/gemma-4-E2B-it-qat-q4_0-gguf",
+    device_map="npu",                       # audio runs on npu / gpu / cpu, not qairt
+)
+print(model.capabilities())  # -> {'vision': True, 'audio': True}
+
+messages = [{
+    "role": "user",
+    "content": [
+        {"type": "image", "image": image_path},
+        {"type": "audio", "audio": audio_path},
+        {"type": "text", "text": "Describe the image, then transcribe the audio."},
+    ],
+}]
+prompt = model.tokenizer.apply_chat_template(
+    messages, tokenize=False, add_generation_prompt=True,
+)
+
+output = model.generate(prompt, images=[image_path], audios=[audio_path], max_new_tokens=256)
+print(output.text)
+
+model.close()
+```
+
+## **支持的格式与预处理**
+
+| | 说明 |
+|---|---|
+| **CLI / 提示词自动识别** | 仅识别 `.wav` 和 `.mp3` 扩展名。提示词中的其他路径都会被当作图片。 |
+| **服务器** | 没有扩展名白名单——`input_audio.data` 的字节按内容解码，llama.cpp 能解码的格式都可以。 |
+| **解码器（llama.cpp）** | 通过魔数识别 WAV、MP3 和 FLAC。注意两者不一致：CLI 提示词中的 `.flac` **路径**会被误判为图片，尽管解码器本身支持 FLAC——请通过服务器传入 FLAC，或在 CLI 中使用 `.wav` / `.mp3`。 |
+| **声道 / 采样率** | 音频总会被混合为**单声道**，并重采样到编码器的目标采样率（通常为 **16 kHz**；部分架构为 24 kHz）。自动处理，无需预先转换。 |
+| **时长** | 没有上限。短于编码器分块长度的片段会补零；更长的片段会自动分块。 |
+
+<Note>声道、采样率和时长的处理位于内置 llama.cpp 的 mtmd 音频路径（第三方代码），而非 GenieX 本身——其行为可能随所固定的 llama.cpp 版本而变化。</Note>
+
+## **失败情形**
+
+| 情形 | 结果 |
+|---|---|
+| **向 QAIRT 模型发送音频** | `capabilities()` 报告 `audio: false`；生成失败并报 `GenieXError(-201201): Multimodal generation failed`。QAIRT 没有音频解码路径。 |
+| **向仅支持视觉的 VLM 发送音频**（mmproj 不含音频编码器） | 音频会被**静默跳过**，并输出 `model does not support audio input; skipping N audio file(s)` 警告，生成以纯文本继续。请先检查 `capabilities()['audio']`。 |
+| **音频文件无法读取或格式不支持** | 该文件会被丢弃，并输出一条 debug 日志。若因此导致媒体数量少于聊天模板所需，生成会在之后报 `-201201` 失败。 |
+
+## **后续步骤**
+
+- [CLI 参考](/cn/run/cli/reference#geniex-infer-—-vlm) — `geniex infer` 的所有标志。
+- [本地服务器](/cn/run/cli/local-server#vlm-请求) — 完整的 OpenAI 兼容 API。
+- [Python 快速入门](/cn/run/python/quickstart) — 用 Python 进行 VLM 和音频推理。
+
+<br />
+
+<Feedback />
