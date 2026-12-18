@@ -21,6 +21,9 @@
 
 namespace geniex {
 
+// Leading tokens a context shift never discards.
+static constexpr int kShiftKeep = 4;
+
 LlamaLlm::~LlamaLlm() {
     if (spec) common_speculative_free(spec);
     if (sampler) common_sampler_free(sampler);
@@ -158,6 +161,7 @@ int32_t LlamaLlm::create(const geniex_LlmCreateInput* input) {
 int32_t LlamaLlm::reset() {
     this->n_past_global = 0;
     this->n_past        = 0;
+    this->n_discarded   = 0;
     this->past_prompt_tokens.clear();
 
     llama_memory_clear(llama_get_memory(this->ctx), /*clear data=*/true);
@@ -188,6 +192,7 @@ int32_t LlamaLlm::load_kv_cache(const geniex_KvCacheLoadInput* input, geniex_KvC
 
     this->n_past        = n_past;
     this->n_past_global = 0;
+    this->n_discarded   = 0;
     this->past_prompt_tokens.clear();
 
     return ret ? GENIEX_SUCCESS : GENIEX_ERROR_COMMON_UNKNOWN;
@@ -348,15 +353,17 @@ int32_t LlamaLlm::generate(const geniex_LlmGenerateInput* input, geniex_LlmGener
             match_len);
 
         if (match_len < (int)this->past_prompt_tokens.size()) {
-            if (match_len < this->n_past_global - this->n_past) {
+            // Past a context shift, token i sits at KV position i - n_discarded, except for the kept head.
+            const int kv_len = match_len - this->n_discarded;
+            if (this->n_discarded > 0 && match_len < this->n_discarded + kShiftKeep) {
                 GENIEX_LOG_WARN("prefix match: matched prefix is outside the cache; resetting state");
                 this->reset();
-            } else if (!llama_memory_seq_rm(mem, 0, match_len, -1) ||
-                       (this->draft_ctx && !llama_memory_seq_rm(llama_get_memory(this->draft_ctx), 0, match_len, -1))) {
+            } else if (!llama_memory_seq_rm(mem, 0, kv_len, -1) ||
+                       (this->draft_ctx && !llama_memory_seq_rm(llama_get_memory(this->draft_ctx), 0, kv_len, -1))) {
                 GENIEX_LOG_WARN("prefix match: rollback to token {} failed; resetting state", match_len);
                 this->reset();
             } else {
-                this->n_past        = match_len;
+                this->n_past        = kv_len;
                 this->n_past_global = match_len;
             }
             GENIEX_LOG_INFO("prefix match: n_past_global rollback to: {}", this->n_past_global);
@@ -377,7 +384,7 @@ int32_t LlamaLlm::generate(const geniex_LlmGenerateInput* input, geniex_LlmGener
 
     // Discard tokens past the first n_keep to fit n_fit more; returns the count discarded, 0 once down to n_keep.
     auto slide_window = [&](int n_fit) -> int {
-        const int n_keep        = 4;
+        const int n_keep        = kShiftKeep;
         const int n_past_before = this->n_past;
         const int needed        = this->n_past + n_fit - n_ctx + 1;
         int       n_discard     = std::max(this->n_past / 2 - n_keep, needed);
@@ -392,6 +399,7 @@ int32_t LlamaLlm::generate(const geniex_LlmGenerateInput* input, geniex_LlmGener
         }
         llama_memory_seq_add(mem, 0, n_keep + n_discard, this->n_past, -n_discard);
         this->n_past -= n_discard;
+        this->n_discarded += n_discard;
 
         GENIEX_LOG_INFO(
             "Context shifting - discarding {} tokens, n_keep: {}, "

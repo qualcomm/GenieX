@@ -33,8 +33,9 @@ class LlamaLlm : public ILlm {
     common_speculative* spec        = nullptr;
     int32_t             spec_n_max  = 0;
 
-    int                      n_past_global = 0;
-    int                      n_past        = 0;   // for context shifting
+    int                      n_past_global = 0;   // tokens in the prompt history, including shifted-out ones
+    int                      n_past        = 0;   // KV positions in use, for context shifting
+    int                      n_discarded   = 0;   // tokens context shifts dropped since reset
     std::vector<llama_token> past_prompt_tokens;  // for prefix match
     uint32_t                 n_outputs_max = 0;   // logits rows a decode may request (0 = n_batch)
 
