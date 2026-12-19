@@ -81,15 +81,15 @@ Setup failure is non-fatal: if the draft context can't be built, GenieX logs `sp
 
 ## **Step 3: Use it on the local server**
 
-Start the server, then send the MTP fields on the request body — speculation is configured **per request**, so `geniex serve` has no `--spec-type` flag.
+Start the server. MTP is off by default, and you can turn it on in two ways: send the MTP fields with a chat request, as shown below, or start the server with `--spec-type`, `--draft-model`, and `--draft-tokens`. Each flag sets the default for one of the three fields in the example, used when a `/v1/chat/completions` request leaves that field out. The flags apply only to the `llama_cpp` backend.
 
 ```bash
 geniex serve
 ```
 
-`POST /v1/chat/completions` takes the same three settings as `spec_*` fields. Everything else is the standard OpenAI-compatible body:
+`POST /v1/chat/completions` takes the same three settings as `spec_*` fields. Everything else except `nctx` is the standard OpenAI-compatible body:
 
-```json Request body {8-10}
+```json Request body {9-11}
 {
   "model": "google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0",
   "messages": [
@@ -109,7 +109,7 @@ geniex serve
 }
 ```
 
-The three highlighted fields are the only additions. `spec_type` is what enables MTP; `spec_draft_model` names the draft you pulled in Step 1; `spec_n_max` is `--draft-tokens` under another name. `spec_n_min` and `spec_p_min` are accepted too, matching `--draft-min` and `--draft-p-min`.
+The three highlighted fields are the only MTP additions. `spec_type` is what enables MTP; `spec_draft_model` names the draft you pulled in Step 1; `spec_n_max` is `--draft-tokens` under another name. `spec_n_min` and `spec_p_min` are accepted too, matching `--draft-min` and `--draft-p-min`.
 
 Paste this straight into the built-in Swagger UI at `http://127.0.0.1:18181` to try it — see [Local server](/en/run/cli/local-server) for the full API.
 
