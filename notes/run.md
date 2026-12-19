@@ -207,28 +207,34 @@ unlock it. Comparing runtimes means one process per runtime.
 
 ### HTP multicore (qairt)
 
-By default a QAIRT model executes on **one** NSP core. The knob is the bundle's
-`htp_backend_ext_config.json`: the QAIRT core counts the `devices[].cores` entries
-and, when more than one is listed, sets
-`QNN_HTP_GRAPH_CONFIG_OPTION_NUM_CORES` on every loaded graph
-(`ModelConfig::num_cores` in the plugin; see
-[geniex-qairt docs § HTP Backend Config and Multicore Execution](../third-party/geniex-qairt/docs/README.md#5-htp-backend-config-and-multicore-execution)).
+The HTP core count is fixed when the context binaries are compiled (`num_nsps`,
+e.g. AI Hub's `default_graph_htp_num_cores`). QNN loads a binary only on a device
+created with **exactly** that many cores: a 4-core binary fails on a 1-core device
+and a 1-core binary fails on a 4-core one (`Device with num cores M unable to
+support graph compiled for num cores N`). So the QAIRT plugin sizes the device
+from the binaries themselves:
 
-What you can and cannot change at load time:
+- It reads `num_nsps` from each context binary and creates the QNN device with
+  that many cores (`QNN_DEVICE_CONFIG_OPTION_PLATFORM_INFO`, as Genie does), then
+  applies the DCVS vote to every core.
+- Binaries that don't record `num_nsps` fall back to the bundle's
+  `htp_backend_ext_config.json` `devices[].cores` count (`ModelConfig::num_cores`
+  in the plugin).
+- A JSON that disagrees with the binaries (e.g. a 1-core bundle shipped with a
+  4-core JSON) is logged as a warning and ignored; Genie fails to load that pair.
 
-- **Load time**: the `NUM_CORES` graph config, per-core `perf_profile`, and
-  `rpc_control_latency` — all read from the JSON when the model loads.
-- **Generation time**: graph partitioning baked into the context binaries.
-  Binaries compiled single-core may not speed up (or may reject the config)
-  even when more cores are requested.
+A single-core binary does not get faster on a multi-NSP SoC: only binaries
+compiled for N cores run on N cores. At init `--log info` prints
+`HTP cores: platform P, context binaries B, device D`. Most current Snapdragon
+mobile/compute SoCs expose a single NSP core; multi-NSP parts (e.g. certain
+automotive SoCs) report `numCores > 1` in QNN platform info. See
+[geniex-qairt docs § HTP Backend Config and Multicore Execution](../third-party/geniex-qairt/docs/README.md#5-htp-backend-config-and-multicore-execution).
 
-At init the runtime logs the device-reported core count and the effective core
-count (`--log info`), warns and clamps when the JSON requests more cores
-than the SoC exposes, and warns without failing when the driver reports
-multicore unavailable (QNN verbose trace: `Error code 1000 ... key = 304` /
-`Multicore support is unavailable`). Most current Snapdragon mobile/compute
-SoCs expose a single NSP core; multi-NSP parts (e.g. certain automotive SoCs)
-report `numCores > 1` in QNN platform info.
+The plugin also reads Genie's host threading from the bundle's
+`genie_config.json` (`engine.n-threads`, `QnnHtp.cpu-mask`, `QnnHtp.poll`) for
+its decode worker pool, so a bundle runs with the CPU threading it was tuned
+for. `GENIEX_DECODE_WORKERS` / `GENIEX_DECODE_CPUMASK` / `GENIEX_DECODE_POLL`
+override it.
 
 ### Run a QAIRT bundle
 
