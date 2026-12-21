@@ -172,6 +172,9 @@ enable_testing()
 # * llama-hexagon-mmap-error-detail.patch puts the session, buffer size, FastRPC
 #   error and errno in the fastrpc_mmap exception text. Callers see only the
 #   exception ("creating llm error: ..."), not the backend's own error log.
+# * llama-hexagon-session-refused-hint.patch adds a hint when a session open
+#   fails with AEE_ECONNREFUSED (0x72): the CDSP is offline or still held by a
+#   crashed process, not a skel or search-path problem (#1607).
 # * llama-opencl-adreno-cpy-constreg.patch works around an Adreno OpenCL
 #   compiler crash: kernel_cpy_f32_f32_pack's min(ne00, get_local_size(0))
 #   emits an IMINrr with two constant-class operands, which the driver's
@@ -208,7 +211,8 @@ if(GENIEX_PLUGIN_LLAMA_CPP)
             "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-drop-batch-on-mmap-failure.patch"
             "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-remap-on-mmap-failure.patch"
             "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-no-pipeline-parallel.patch"
-            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-mmap-error-detail.patch")
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-mmap-error-detail.patch"
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-session-refused-hint.patch")
     endif()
     if(GGML_OPENCL)
         list(APPEND _LLAMA_PATCHES
