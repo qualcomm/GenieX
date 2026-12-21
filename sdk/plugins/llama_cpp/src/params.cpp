@@ -483,7 +483,9 @@ std::optional<std::vector<ggml_backend_dev_t>> resolve_devices(const char* devic
 // at most four sessions, and only the devices a load uses open one.
 constexpr const char* kIq9HexagonDevices =
     "HTP0[0-1:0],HTP1[0:1],HTP2[0:2],HTP3[0:3],HTP4[1:1],HTP5[1:2],HTP6[1:3],HTP7[0-1:4],HTP8[0-1:5],HTP9[0-1:6]";
-constexpr const char* kIq9DualNspSplit = "HTP7,HTP8,HTP9";
+// Nord (SA8797P): four NSPs, two devices that each row-split across all of them; the second is spare for the mmproj.
+constexpr const char* kNordHexagonDevices = "HTP0[0-3:0],HTP1[0-3:1]";
+constexpr const char* kIq9DualNspSplit    = "HTP7,HTP8,HTP9";
 // IQ8: one NSP, opened as four sessions. HTP1-HTP3 take the layer split, HTP0 the small models and the mmproj.
 constexpr const char* kIq8HexagonDevices = "4";
 constexpr const char* kIq8Split          = "HTP1,HTP2,HTP3";
@@ -515,6 +517,18 @@ bool iq8_host() {
 
 }  // namespace
 
+bool nord_host() {
+    static const bool nord = [] {
+        char* chipset = nullptr;
+        geniex_model_detect_chipset(/*offline=*/1, &chipset);
+        const std::string_view name  = chipset ? chipset : "";
+        const bool             match = name == "SA8797P" || name == "QAM8797P";
+        if (chipset) geniex_free(chipset);
+        return match;
+    }();
+    return nord;
+}
+
 bool sm8650_host() {
     static const bool sm8650 = [] {
         char* chipset = nullptr;
@@ -530,6 +544,8 @@ const char* linux_hexagon_devices() {
     if (!std::filesystem::exists("/dev/fastrpc-cdsp1")) return iq8_host() ? kIq8HexagonDevices : "2";
     return iq9_host() ? kIq9HexagonDevices : "HTP0[0-1:0],HTP1[0-1:1]";
 }
+
+const char* android_hexagon_devices() { return nord_host() ? kNordHexagonDevices : "2"; }
 
 bool iq9_hexagon_layout() {
     const char* env = std::getenv("GGML_HEXAGON_DEVICES");
