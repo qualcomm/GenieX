@@ -107,7 +107,7 @@ class LlamaPlugin : public Plugin {
 #elif defined(__linux__) && !defined(__ANDROID__)
             setenv("GGML_HEXAGON_DEVICES", geniex::linux_hexagon_devices(), 0);
 #else
-            setenv("GGML_HEXAGON_DEVICES", "2", 0);
+            setenv("GGML_HEXAGON_DEVICES", geniex::android_hexagon_devices(), 0);
 #endif
         }
 
