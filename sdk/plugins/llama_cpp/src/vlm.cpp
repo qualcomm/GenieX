@@ -166,8 +166,9 @@ int32_t LlamaVlm::create(const geniex_VlmCreateInput* input) {
             mparams.device   = nullptr;
             this->ctx_vision = mtmd_init_from_file(input->mmproj_path, this->model, mparams);
         }
-        // Continue even if vision context fails
-        if (this->ctx_vision) {
+        if (!this->ctx_vision) {
+            GENIEX_LOG_WARN("failed to load mmproj {}, continuing text-only", input->mmproj_path);
+        } else {
             this->supports_vision = mtmd_support_vision(this->ctx_vision);
             this->supports_audio  = mtmd_support_audio(this->ctx_vision);
             GENIEX_LOG_INFO("mmproj loaded: vision={}, audio={}", this->supports_vision, this->supports_audio);
@@ -702,10 +703,6 @@ int32_t LlamaVlm::generate(const geniex_VlmGenerateInput* input, geniex_VlmGener
             profiler.update_prompt_tokens(prompt_len);
 
             llama_batch batch = llama_batch_get_one(prompt_tokens, prompt_len);
-            // Set positions based on current n_past
-            for (int i = 0; i < batch.n_tokens; ++i) {
-                batch.pos[i] = this->n_past + i;
-            }
 
             profiler.prompt_start();
             int32_t decode_ret = llama_decode(this->ctx, batch);
