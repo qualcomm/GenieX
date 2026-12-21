@@ -14,7 +14,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/shared/constant"
 
 	geniex_sdk "github.com/qualcomm/GenieX/bindings/go"
 	"github.com/qualcomm/GenieX/cli/server/types"
@@ -55,13 +54,27 @@ func writePromptTooLong(c *gin.Context, profile geniex_sdk.ProfileData) {
 	})
 }
 
-// Adds reasoning_content, which openai-go's ChatCompletionMessage lacks; used
-// only when thinking is separated so the inline default stays byte-identical.
+// Server-side response types. openai-go's ChatCompletion/ChatCompletionMessage
+// are client deserialisation structs without omitempty, so marshalling them
+// emits zero-value refusal, audio, function_call, annotations and per-call
+// custom objects. Clients that honour the legacy function_call then try to
+// call a function named "" (#1646). Only fields the server sets are written.
+type blockingToolCallFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+type blockingToolCall struct {
+	ID       string                   `json:"id"`
+	Type     string                   `json:"type"`
+	Function blockingToolCallFunction `json:"function"`
+}
+
 type blockingMessage struct {
-	Role             string                                      `json:"role"`
-	Content          string                                      `json:"content"`
-	ReasoningContent string                                      `json:"reasoning_content,omitempty"`
-	ToolCalls        []openai.ChatCompletionMessageToolCallUnion `json:"tool_calls,omitempty"`
+	Role             string             `json:"role"`
+	Content          string             `json:"content"`
+	ReasoningContent string             `json:"reasoning_content,omitempty"`
+	ToolCalls        []blockingToolCall `json:"tool_calls,omitempty"`
 }
 
 type blockingChoice struct {
@@ -78,50 +91,21 @@ type blockingResponse struct {
 	Timings timings                `json:"timings"`
 }
 
-// chatCompletionWithTimings adds timings to the openai-go response type via
-// embedding, keeping the reasoning=="" branch's fields byte-identical.
-type chatCompletionWithTimings struct {
-	openai.ChatCompletion
-	Timings timings `json:"timings"`
-}
-
 func writeBlockingResponse(c *gin.Context, contentBuilder, reasoningBuilder *strings.Builder, profile geniex_sdk.ProfileData, finish func() []openai.ChatCompletionMessageFunctionToolCallFunction, model string) {
 	meta := types.NewResponseMetadata("chatcmpl", model)
 	calls := finish()
 	content, reasoning := contentBuilder.String(), reasoningBuilder.String()
 	finishReason := mapFinishReason(profile.StopReason)
-	var toolCalls []openai.ChatCompletionMessageToolCallUnion
+	var toolCalls []blockingToolCall
 	for _, call := range calls {
-		toolCalls = append(toolCalls, openai.ChatCompletionMessageToolCallUnion{
+		toolCalls = append(toolCalls, blockingToolCall{
 			ID:       fmt.Sprintf("call_%d", rand.Uint32()),
 			Type:     "function",
-			Function: call,
+			Function: blockingToolCallFunction{Name: call.Name, Arguments: call.Arguments},
 		})
 	}
 	if len(toolCalls) > 0 {
 		finishReason = "tool_calls"
-	}
-
-	if reasoning == "" {
-		choice := openai.ChatCompletionChoice{
-			FinishReason: finishReason,
-			Message: openai.ChatCompletionMessage{
-				Role:      constant.Assistant(openai.MessageRoleAssistant),
-				Content:   content,
-				ToolCalls: toolCalls,
-			},
-		}
-		c.JSON(http.StatusOK, chatCompletionWithTimings{
-			ChatCompletion: openai.ChatCompletion{
-				ID:      meta.ID,
-				Created: meta.Created,
-				Model:   meta.Model,
-				Choices: []openai.ChatCompletionChoice{choice},
-				Usage:   profile2Usage(profile),
-			},
-			Timings: profile2Timings(profile),
-		})
-		return
 	}
 
 	c.JSON(http.StatusOK, blockingResponse{

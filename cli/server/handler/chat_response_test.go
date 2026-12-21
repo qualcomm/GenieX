@@ -124,7 +124,48 @@ func TestWriteBlockingResponse(t *testing.T) {
 					t.Errorf("call %d=%+v, want %+v", i, call, tc.calls[i])
 				}
 			}
+			assertNoUnsetFields(t, w.Body.Bytes())
 		})
+	}
+}
+
+// #1646: unset optional fields must be absent, not zero-valued. A present
+// function_call makes legacy clients call a function named "".
+func assertNoUnsetFields(t *testing.T, body []byte) {
+	t.Helper()
+	var top map[string]json.RawMessage
+	var parsed struct {
+		Choices []struct {
+			Message map[string]json.RawMessage `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(body, &top); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil || len(parsed.Choices) != 1 {
+		t.Fatalf("choices: %v %s", err, body)
+	}
+	for _, k := range []string{"service_tier", "system_fingerprint", "moderation"} {
+		if _, ok := top[k]; ok {
+			t.Errorf("response has unset %q: %s", k, body)
+		}
+	}
+	msg := parsed.Choices[0].Message
+	for _, k := range []string{"refusal", "audio", "function_call", "annotations"} {
+		if _, ok := msg[k]; ok {
+			t.Errorf("message has unset %q: %s", k, body)
+		}
+	}
+	var calls []map[string]json.RawMessage
+	if raw, ok := msg["tool_calls"]; ok {
+		if err := json.Unmarshal(raw, &calls); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, call := range calls {
+		if _, ok := call["custom"]; ok {
+			t.Errorf("tool call %d has unset \"custom\": %s", i, body)
+		}
 	}
 }
 

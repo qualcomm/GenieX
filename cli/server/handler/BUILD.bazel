@@ -31,7 +31,6 @@ go_library(
         "@com_github_gin_gonic_gin//:gin",
         "@com_github_openai_openai_go_v3//:openai-go",
         "@com_github_openai_openai_go_v3//packages/param",
-        "@com_github_openai_openai_go_v3//shared/constant",
     ],
 )
 
