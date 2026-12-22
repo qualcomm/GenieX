@@ -89,9 +89,42 @@ func parseGemma4Value(s string, i int) (string, int) {
 	}
 }
 
-// parseGemma4Member reads one `key:value` pair as `"key":value`. The key grammar is
-// `[^:}]+`, so a member missing its value fails instead of swallowing later text.
+// parseGemma4Member reads one `key:value` pair as `"key":value`.
 func parseGemma4Member(s string, i int) (string, int) {
+	key, colon := parseGemma4Key(s, i)
+	if colon < 0 {
+		return "", -1
+	}
+	val, next := parseGemma4Value(s, skipSpace(s, colon+1))
+	if next < 0 {
+		return "", -1
+	}
+	quoted, _ := sonic.MarshalString(key)
+	return quoted + ":" + val, next
+}
+
+// parseGemma4Key reads the key at s[i] and returns it with the index of the ':'
+// after it, or a negative index. The template writes keys bare, but Gemma 4 also
+// wraps them in the string delimiter or in double or single quotes, so those are
+// unwrapped as llama.cpp's gemma4-dict-key rule does. A bare key is `[^:}]+`, so a
+// member missing its value fails instead of swallowing later text.
+func parseGemma4Key(s string, i int) (string, int) {
+	for _, q := range []string{gemma4String, `"`, `'`} {
+		if !strings.HasPrefix(s[i:], q) {
+			continue
+		}
+		start := i + len(q)
+		end := strings.Index(s[start:], q)
+		if end <= 0 {
+			return "", -1
+		}
+		colon := skipSpace(s, start+end+len(q))
+		if colon >= len(s) || s[colon] != ':' {
+			return "", -1
+		}
+		return s[start : start+end], colon
+	}
+
 	colon := strings.IndexByte(s[i:], ':')
 	if colon < 0 || strings.IndexByte(s[i:i+colon], '}') >= 0 {
 		return "", -1
@@ -100,12 +133,7 @@ func parseGemma4Member(s string, i int) (string, int) {
 	if key == "" {
 		return "", -1
 	}
-	val, next := parseGemma4Value(s, skipSpace(s, i+colon+1))
-	if next < 0 {
-		return "", -1
-	}
-	quoted, _ := sonic.MarshalString(key)
-	return quoted + ":" + val, next
+	return key, i + colon
 }
 
 // parseSeq reads a comma-separated `open ... shut` sequence of elem, shared with
