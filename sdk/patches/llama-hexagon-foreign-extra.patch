@@ -11,15 +11,12 @@
  
 --- a/ggml/src/ggml-hexagon/htp-common.h
 +++ b/ggml/src/ggml-hexagon/htp-common.h
-@@ -45,16 +45,29 @@ extern int    opt_rt_repack;
+@@ -45,16 +45,26 @@ extern int    opt_rt_repack;
      if (opt_verbose) GGML_LOG_DEBUG(__VA_ARGS__)
  #endif
  
 +bool ggml_backend_buffer_is_hexagon(const struct ggml_backend_buffer * b);
 +
-+// The flags live in tensor->extra, which belongs to the backend that owns the buffer. Graph passes also
-+// reach tensors of another backend (e.g. OpenCL in a hybrid split), whose extra is a pointer that must
-+// not be read as flags or rewritten.
 +static inline bool ggml_hexagon_tensor_owns_extra(const struct ggml_tensor * t) {
 +    return t->buffer == nullptr || ggml_backend_buffer_is_hexagon(t->buffer);
 +}
