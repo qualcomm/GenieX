@@ -22,10 +22,8 @@ use super::ai_hub::parse_archive_metadata;
 use super::zip::{fetch_central_directory, flatten, zip_files, Archive, Method, ZipEntry};
 use super::{
     basename, files_for_manifest, qairt_plan, resolve_manifest, BytesSource, FileSpec, ModelSource,
-    Plan, RepoFiles, MANIFEST_FILE,
+    Plan, RepoFiles, AIHUB_METADATA_FILE, MANIFEST_FILE,
 };
-
-const AIHUB_METADATA_FILE: &str = "metadata.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LocalKind {
@@ -455,6 +453,21 @@ mod tests {
         .await;
         let err = plan.unwrap_err();
         assert!(err.to_string().contains(".bin"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn aihub_zip_legacy_genie_layout_is_rejected() {
+        let config = ("genie_config.json", b"{}" as &[u8], ZipMethod::Stored);
+        let shard = ("model_1_of_1.bin", b"x" as &[u8], ZipMethod::Stored);
+        let metadata = ("metadata.json", NO_VISION, ZipMethod::Stored);
+
+        let (plan, _, _tmp) = plan_zip(&[config, shard]).await;
+        let err = plan.unwrap_err().to_string();
+        assert!(err.contains("older Genie bundle layout"), "{err}");
+
+        // Current bundles ship both files.
+        let (plan, _, _tmp) = plan_zip(&[config, metadata, shard]).await;
+        plan.unwrap();
     }
 
     #[test]

@@ -101,6 +101,9 @@ pub(crate) fn files_for_manifest(
         .collect()
 }
 
+pub(crate) const AIHUB_METADATA_FILE: &str = "metadata.json";
+const LEGACY_GENIE_CONFIG_FILE: &str = "genie_config.json";
+
 /// The first `.bin` is the entrypoint, keyed by `precision` or `"N/A"`.
 pub(crate) fn qairt_plan(
     name: &str,
@@ -114,6 +117,14 @@ pub(crate) fn qairt_plan(
         .iter()
         .position(|f| f.name.to_ascii_lowercase().ends_with(".bin"))
         .ok_or_else(|| Error::Hub(no_bin()))?;
+    // Fail before the download: the qairt plugin can't load a bundle without metadata.json.
+    let has = |name: &str| files.iter().any(|f| f.name == name);
+    if has(LEGACY_GENIE_CONFIG_FILE) && !has(AIHUB_METADATA_FILE) {
+        return Err(Error::Hub(format!(
+            "{name} uses the older Genie bundle layout ({LEGACY_GENIE_CONFIG_FILE} without \
+             {AIHUB_METADATA_FILE}), which GenieX can't load; it needs a newer export"
+        )));
+    }
     let info = |f: &FileSpec| ModelFileInfo {
         name: f.name.clone(),
         downloaded: true,

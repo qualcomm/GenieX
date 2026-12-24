@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 //! Live checks against the public Qualcomm AI Hub bucket (network
-//! required; the end-to-end pull is ~2 GB):
+//! required; the end-to-end pull is ~650 MB):
 //!
 //!   cargo test --test ai_hub_live -- --ignored
 //!
-//! Phi-3.5-Mini-Instruct on snapdragon-x-elite is the smallest qairt asset.
+//! Phi-3.5-Mini-Instruct only ships the older Genie layout, so it must be refused.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -20,9 +20,13 @@ use geniex_model::transport::{HttpTransport, ReqwestTransport};
 
 const AI_HUB_BASE_URL: &str =
     "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models";
-const PHI_STORED_NAME: &str = "qualcomm/Phi-3.5-Mini-Instruct";
+const X_ELITE: &str = "qualcomm-snapdragon-x-elite";
+const PHI: &str = "Phi-3.5-Mini-Instruct";
+const QWEN: &str = "Qwen3-0.6B";
+const QWEN_STORED_NAME: &str = "qualcomm/Qwen3-0.6B";
 
-fn phi_source(
+fn source(
+    model: &str,
     chipset: &str,
     cache: &std::path::Path,
     transport: Arc<dyn HttpTransport>,
@@ -35,8 +39,8 @@ fn phi_source(
         true,
     );
     AiHubSource::with_transport(
-        "Phi-3.5-Mini-Instruct".to_string(),
-        PHI_STORED_NAME.to_string(),
+        model.to_string(),
+        format!("qualcomm/{model}"),
         cfg,
         transport,
     )
@@ -48,7 +52,7 @@ fn phi_source(
 async fn live_manifest_resolves_phi_model() {
     let tmp = tempfile::tempdir().unwrap();
     let transport = Arc::new(ReqwestTransport::new().unwrap());
-    let err = phi_source("definitely-not-a-real-chipset", tmp.path(), transport)
+    let err = source(PHI, "definitely-not-a-real-chipset", tmp.path(), transport)
         .plan()
         .await
         .expect_err("expected chipset mismatch error");
@@ -59,9 +63,30 @@ async fn live_manifest_resolves_phi_model() {
     );
 }
 
+/// Refused from the archive's file list; no payload download.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore]
+async fn live_legacy_genie_bundle_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let transport: Arc<dyn HttpTransport> = Arc::new(ReqwestTransport::new().unwrap());
+    let err = source(PHI, X_ELITE, tmp.path(), transport.clone())
+        .plan()
+        .await
+        .expect_err("expected legacy layout error");
+    assert!(
+        err.to_string().contains("older Genie bundle layout"),
+        "{err}"
+    );
+
+    source(QWEN, X_ELITE, tmp.path(), transport)
+        .plan()
+        .await
+        .expect("a current bundle must still resolve");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]
-async fn live_phi_3_5_mini_e2e_pull() {
+async fn live_qwen3_0_6b_e2e_pull() {
     let (store, tmp) = temp_store();
     let invoked = Arc::new(AtomicBool::new(false));
     let invoked_cl = invoked.clone();
@@ -70,16 +95,22 @@ async fn live_phi_3_5_mini_e2e_pull() {
         true
     });
     let transport: Arc<dyn HttpTransport> = Arc::new(ReqwestTransport::new().unwrap());
-    let src = phi_source("qualcomm-snapdragon-x-elite", tmp.path(), transport.clone());
-    pull_with_source(&store, PHI_STORED_NAME, Box::new(src), transport, Some(&cb))
-        .await
-        .expect("live AI Hub pull failed");
+    let src = source(QWEN, X_ELITE, tmp.path(), transport.clone());
+    pull_with_source(
+        &store,
+        QWEN_STORED_NAME,
+        Box::new(src),
+        transport,
+        Some(&cb),
+    )
+    .await
+    .expect("live AI Hub pull failed");
     assert!(
         invoked.load(Ordering::SeqCst),
         "progress callback never fired"
     );
 
-    let mf = store.get_manifest(PHI_STORED_NAME).expect("manifest");
+    let mf = store.get_manifest(QWEN_STORED_NAME).expect("manifest");
     assert_eq!(
         (mf.plugin_id.as_str(), mf.precision.as_str()),
         ("qairt", "")
@@ -90,7 +121,7 @@ async fn live_phi_3_5_mini_e2e_pull() {
         "{entry:?}"
     );
 
-    let model_dir = tmp.path().join("models").join(PHI_STORED_NAME);
+    let model_dir = tmp.path().join("models").join(QWEN_STORED_NAME);
     assert!(
         model_dir.join(&entry.name).exists(),
         "entrypoint missing on disk"
