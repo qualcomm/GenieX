@@ -36,7 +36,15 @@ func RegisterAPIv1(r *gin.Engine) {
 		c.String(200, "GenieX-CLI is running")
 	})
 
-	g.Use(middleware.CORS, middleware.GIL, handler.TrackRequest)
+	g.Use(middleware.CORS)
+
+	// ==== model management ====
+	// Registered before the GIL: these only read the model store, so they answer
+	// while a generation is running or stuck (#1649).
+	g.GET("/models/*model", handler.RetrieveModel)
+	g.GET("/models", handler.ListModels)
+
+	g.Use(middleware.GIL, handler.TrackRequest)
 
 	// ==== openai compatible ====
 	g.POST("/completions", handler.Completions)
@@ -45,8 +53,4 @@ func RegisterAPIv1(r *gin.Engine) {
 	// ==== raw logits (prefill-only forward pass; not OpenAI generative logprobs) ====
 	g.POST("/logits", handler.ForwardLogits)
 	g.POST("/decisions", handler.Decisions)
-
-	// ==== model management ====
-	g.GET("/models/*model", handler.RetrieveModel)
-	g.GET("/models", handler.ListModels)
 }
