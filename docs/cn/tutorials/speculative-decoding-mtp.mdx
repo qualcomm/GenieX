@@ -119,16 +119,16 @@ geniex serve
 
 ## **分散到多个 HTP 核心**
 
-在拥有多个 DSP 子系统的设备上（例如有四个 HTP 核心的骁龙 X2 Elite），可以向 `--compute` 传入逗号分隔的设备列表来分散负载。将 `GGML_HEXAGON_DEVICES` 设为设备 ID 的数量，让 Hexagon 后端打开所有设备（`GGML_HEXAGON_NDEV` 是它已弃用的旧名称）：
+可以向 `--compute` 传入逗号分隔的设备列表，将模型的各层分散到多个 HTP session。将 `GGML_HEXAGON_DEVICES` 设为设备 ID 的数量；对于 Gemma 4 等 VLM 再加一，让视觉编码器独占一个 session（`GGML_HEXAGON_NDEV` 是它已弃用的旧名称）。只写数字时，会在第一个物理 NPU 上打开相应数量的虚拟 session，而不是使用不同的核心：
 
 ```bash
-GGML_HEXAGON_DEVICES=4 geniex infer google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0 \
+GGML_HEXAGON_DEVICES=5 geniex infer google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0 \
   --compute HTP0,HTP1,HTP2,HTP3 \
   --spec-type draft-mtp \
   --draft-model RachidAR/gemma-4-26B-A4B-it-qat-assistant-q4_0-gguf:Q4_0
 ```
 
-<Note>设备列表绕过 `npu` / `hybrid` 别名——`npu` 只固定使用 `HTP0`，而逗号分隔的列表会分散到所有列出的核心。`qairt` 模型会将设备列表强制转为 NPU 并输出警告。</Note>
+<Note>设备列表绕过 `npu` / `hybrid` 别名——`npu` 只固定使用 `HTP0`，而逗号分隔的列表会分散到所有列出的 session。`qairt` 模型会将设备列表强制转为 NPU 并输出警告。</Note>
 
 ## **后续步骤**
 
