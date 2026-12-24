@@ -60,6 +60,24 @@ func TestSinks(t *testing.T) {
 	})
 }
 
+// After a tool response Gemma 4's prompt leaves the thought open, and the model
+// may start the next call without closing it (#1478).
+func TestGemma4ToolCallInsideOpenThought(t *testing.T) {
+	var content, reasoning strings.Builder
+	onToken, finish := sinkWithToolCalls(reasoningClass(), &content, &reasoning, "")
+	onToken = thinkfsm.RestoreOpener("<tool_response|><|channel>thought\n", onToken)
+	for _, tok := range []string{"retry", "<|tool_call>", "call", ":", "tap", "{", "x", ":", "5", "}", "<tool_call|>"} {
+		onToken(tok)
+	}
+	calls := finish()
+	if len(calls) != 1 || calls[0].Name != "tap" || calls[0].Arguments != `{"x":5}` {
+		t.Errorf("calls = %+v, want tap({\"x\":5})", calls)
+	}
+	if content.String() != "" || reasoning.String() != "retry" {
+		t.Errorf("content = %q, reasoning = %q, want empty and %q", content.String(), reasoning.String(), "retry")
+	}
+}
+
 func TestPlainClassEvent(t *testing.T) {
 	for _, token := range []string{"", "text", "<think>", "</think>", "<|message|>", "<|end|>", "<|call|>"} {
 		want := thinkfsm.Event{Kind: thinkfsm.Content, Text: token}

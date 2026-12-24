@@ -1058,6 +1058,17 @@ func TestGemma4Parsing(t *testing.T) {
 			kinds:  []EventKind{Consume, Consume, EnterThinking, Thinking, Thinking, Thinking, Thinking, Thinking, Thinking, LeaveThinking, Content, Content, Content, Content, Content, Content},
 		},
 		{
+			// The model may start a tool call without closing the thought first.
+			name:   "tool call ends thinking",
+			tokens: []string{"<|channel>", "thought", "\n", "reason", "<|tool_call>", "call:go{}", "<tool_call|>"},
+			kinds:  []EventKind{Consume, Consume, EnterThinking, Thinking, Content, Content, Content},
+		},
+		{
+			name:   "tool call ends thought header",
+			tokens: []string{"<|channel>", "thought", "<|tool_call>", "call:go{}", "<tool_call|>"},
+			kinds:  []EventKind{Consume, Consume, Content, Content, Content},
+		},
+		{
 			name:   "tool syntax remains content",
 			tokens: []string{"<|channel>", "thought", "<channel|>", "<|tool_call>", "call:go{}", "<tool_call|>"},
 			kinds:  []EventKind{Consume, Consume, Consume, Content, Content, Content},
