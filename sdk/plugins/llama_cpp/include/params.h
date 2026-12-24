@@ -27,6 +27,12 @@ std::optional<std::vector<ggml_backend_dev_t>> resolve_devices(const char* devic
 // True on IQ9 (QCS9075).
 bool iq9_host();
 
+// True on Nord (SA8797P / QAM8797P), which has four NSPs.
+bool nord_host();
+
+// Default GGML_HEXAGON_DEVICES on Android: two sessions, or two four-NSP row-split devices on Nord.
+const char* android_hexagon_devices();
+
 // True on SM8650 (Snapdragon 8 Gen 3).
 bool sm8650_host();
 

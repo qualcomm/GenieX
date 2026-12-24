@@ -1,0 +1,43 @@
+--- a/ggml/src/ggml-hexagon/ggml-hexagon.cpp
++++ b/ggml/src/ggml-hexagon/ggml-hexagon.cpp
+@@ -1292,7 +1292,7 @@ ggml_backend_hexagon_device_context::~ggml_backend_hexagon_device_context() {
+     delete static_cast<ggml_backend_hexagon_buffer_type_context *>(fence_buffer_type.context);
+ }
+ 
+-static bool ggml_backend_buffer_is_hexagon(const struct ggml_backend_buffer * b) {
++bool ggml_backend_buffer_is_hexagon(const struct ggml_backend_buffer * b) {
+     return b->buft->iface.get_alignment == ggml_backend_hexagon_buffer_type_get_alignment;
+ }
+ 
+--- a/ggml/src/ggml-hexagon/htp-common.h
++++ b/ggml/src/ggml-hexagon/htp-common.h
+@@ -45,16 +45,26 @@ extern int    opt_rt_repack;
+     if (opt_verbose) GGML_LOG_DEBUG(__VA_ARGS__)
+ #endif
+ 
++bool ggml_backend_buffer_is_hexagon(const struct ggml_backend_buffer * b);
++
++static inline bool ggml_hexagon_tensor_owns_extra(const struct ggml_tensor * t) {
++    return t->buffer == nullptr || ggml_backend_buffer_is_hexagon(t->buffer);
++}
++
+ static inline uint32_t ggml_hexagon_tensor_get_flags(const struct ggml_tensor * t) {
+-    return (uint32_t) (uintptr_t) t->extra;
++    return ggml_hexagon_tensor_owns_extra(t) ? (uint32_t) (uintptr_t) t->extra : 0;
+ }
+ 
+ static inline void ggml_hexagon_tensor_set_flags(struct ggml_tensor * t, uint32_t flags) {
+-    t->extra = (void *) (uintptr_t) (ggml_hexagon_tensor_get_flags(t) | flags);
++    if (ggml_hexagon_tensor_owns_extra(t)) {
++        t->extra = (void *) (uintptr_t) (ggml_hexagon_tensor_get_flags(t) | flags);
++    }
+ }
+ 
+ static inline void ggml_hexagon_tensor_clear_flags(struct ggml_tensor * t, uint32_t flags) {
+-    t->extra = (void *) (uintptr_t) (ggml_hexagon_tensor_get_flags(t) & ~flags);
++    if (ggml_hexagon_tensor_owns_extra(t)) {
++        t->extra = (void *) (uintptr_t) (ggml_hexagon_tensor_get_flags(t) & ~flags);
++    }
+ }
+ 
+ static inline bool ggml_hexagon_tensor_is_fuseable(const struct ggml_tensor * t) {
