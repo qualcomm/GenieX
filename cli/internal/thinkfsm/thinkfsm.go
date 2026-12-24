@@ -224,8 +224,7 @@ var transitions = func() map[key]transition {
 		// gemma4 thought header
 		{stateGemmaChannelThought, "\n"}:         {stateGemmaThink, Event{Kind: EnterThinking}},
 		{stateGemmaChannelThought, "<channel|>"}: {stateGemmaNormal, Event{}},
-		// A tool call may start before the thought closes, as in llama.cpp's gemma4 parser.
-		// The marker is content so the tool-call scanner sees it.
+		// A tool call may open before the thought closes; keep the marker as content for the tool-call scanner.
 		{stateGemmaChannelThought, "<|tool_call>"}: {stateGemmaNormal, Event{Kind: Content, Text: "<|tool_call>"}},
 		{stateGemmaChannelThought, ""}:             {stateGemmaChannelThought, Event{}},
 		// gemma4 thinking body
