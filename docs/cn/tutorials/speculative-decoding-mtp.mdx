@@ -119,7 +119,7 @@ geniex serve
 
 ## **分散到多个 HTP 核心**
 
-可以向 `--compute` 传入逗号分隔的设备列表，将模型的各层分散到多个 HTP session。将 `GGML_HEXAGON_DEVICES` 设为设备 ID 的数量；对于 Gemma 4 等 VLM 再加一，让视觉编码器独占一个 session（`GGML_HEXAGON_NDEV` 是它已弃用的旧名称）。只写数字时，会在第一个物理 NPU 上打开相应数量的虚拟 session，而不是使用不同的核心：
+可以向 `--compute` 传入逗号分隔的设备列表，将模型的各层分散到多个 HTP session。将 `GGML_HEXAGON_DEVICES` 设为设备 ID 的数量，Gemma 4 等 VLM 再加一（`GGML_HEXAGON_NDEV` 是它已弃用的旧名称）：
 
 ```bash
 GGML_HEXAGON_DEVICES=5 geniex infer google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0 \

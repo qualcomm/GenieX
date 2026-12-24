@@ -719,7 +719,7 @@ ggml_backend_dev_t resolve_vision_device(const std::vector<ggml_backend_dev_t>& 
 
     GENIEX_LOG_WARN(
         "No spare HTP session for mmproj; sharing '{}' with the LM, which may fail to allocate its compute buffer. "
-        "Expose one more session than the LM uses with GGML_HEXAGON_DEVICES",
+        "Raise GGML_HEXAGON_DEVICES by one to give it its own",
         ggml_backend_dev_name(lm_devices.front()));
     return lm_devices.front();
 }

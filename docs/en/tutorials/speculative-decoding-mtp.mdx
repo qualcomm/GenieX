@@ -119,7 +119,7 @@ Paste this straight into the built-in Swagger UI at `http://127.0.0.1:18181` to 
 
 ## **Spreading across multiple HTP cores**
 
-You can spread a model's layers across several HTP sessions by passing a comma-separated device list to `--compute`. Set `GGML_HEXAGON_DEVICES` to the number of device IDs, plus one for a VLM such as Gemma 4 so the vision encoder gets its own session (`GGML_HEXAGON_NDEV` is its deprecated name). A plain number opens that many virtual sessions on the first physical NPU, not on separate cores:
+You can spread a model's layers across several HTP sessions by passing a comma-separated device list to `--compute`. Set `GGML_HEXAGON_DEVICES` to the number of device IDs, plus one for a VLM such as Gemma 4 (`GGML_HEXAGON_NDEV` is its deprecated name):
 
 ```bash
 GGML_HEXAGON_DEVICES=5 geniex infer google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0 \

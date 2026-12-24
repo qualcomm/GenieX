@@ -76,9 +76,7 @@ geniex infer ai-hub-models/Qwen3-4B --compute npu
 GGML_HEXAGON_DEVICES=5 geniex infer google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0 --compute HTP0,HTP1,HTP2,HTP3
 ```
 
-<Note>Set `GGML_HEXAGON_DEVICES` to the number of device IDs in `--compute`, plus one for a VLM so the vision encoder gets its own session. `qairt` models coerce a device list to NPU with a warning. See [Spreading across multiple HTP cores](/en/tutorials/speculative-decoding-mtp#spreading-across-multiple-htp-cores) for MTP performance numbers.</Note>
-
-<Note>For VLMs on `--compute npu`, the vision encoder runs on its own HTP session by default. If every session is taken by the language model (e.g. `GGML_HEXAGON_DEVICES=1`), it shares one instead, which can abort on some devices. See [Troubleshooting](/en/resources/troubleshooting).</Note>
+<Note>Set `GGML_HEXAGON_DEVICES` to the number of device IDs in `--compute`, plus one for a VLM. `qairt` models coerce a device list to NPU with a warning. See [Spreading across multiple HTP cores](/en/tutorials/speculative-decoding-mtp#spreading-across-multiple-htp-cores) for MTP performance numbers.</Note>
 
 <Warning>Qualcomm AI Hub Models run on NPU only. `--compute cpu` or `--compute gpu` is ignored with a warning and the model runs on NPU.</Warning>
 
