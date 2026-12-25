@@ -18,6 +18,7 @@
 #include "logging.h"
 #include "params.h"
 #include "profiler.h"
+#include "stop_matcher.h"
 
 namespace geniex {
 
@@ -513,6 +514,7 @@ int32_t LlamaLlm::generate(const geniex_LlmGenerateInput* input, geniex_LlmGener
     bool                     first_token_generated = false;
     std::vector<llama_token> generated_tokens;
     std::stringstream        full_text;
+    common::StopMatcher      stop_matcher(cfg);
 
     // Emit one sampled token: records TTFT, applies EOS / stop-sequence / user
     // callback checks, and appends to the output. Returns false when generation
@@ -537,22 +539,19 @@ int32_t LlamaLlm::generate(const geniex_LlmGenerateInput* input, geniex_LlmGener
         }
         token_buf[n] = '\0';
 
-        const bool stop_matched = std::any_of(
-            cfg.stop, cfg.stop + cfg.stop_count, [&](const char* s) { return s && strcmp(token_buf, s) == 0; });
-        if (stop_matched) {
-            profiler.set_stop_reason(common::StopReason::GENIEX_STOP_REASON_STOP_SEQUENCE);
-            return false;
-        }
+        std::string text;
+        const bool  stop_matched = stop_matcher.push(token_buf, text);
+        if (!stop_matched) generated_tokens.push_back(id);
 
-        generated_tokens.push_back(id);
-
-        if (input->on_token && !input->on_token(token_buf, input->user_data)) {
+        if (!text.empty() && input->on_token && !input->on_token(text.c_str(), input->user_data)) {
             GENIEX_LOG_WARN("User callback requested stop during token generation");
             profiler.set_stop_reason(common::StopReason::GENIEX_STOP_REASON_USER);
+            stop_matcher.flush();
             return false;
         }
-        full_text << token_buf;
-        return true;
+        full_text << text;
+        if (stop_matched) profiler.set_stop_reason(common::StopReason::GENIEX_STOP_REASON_STOP_SEQUENCE);
+        return !stop_matched;
     };
 
     if (this->spec) {
@@ -570,6 +569,10 @@ int32_t LlamaLlm::generate(const geniex_LlmGenerateInput* input, geniex_LlmGener
             res = process(&id, 1, GENIEX_ERROR_LLM_TOKENIZATION_CONTEXT_LENGTH);
         }
     }
+
+    const std::string held = stop_matcher.flush();
+    if (!held.empty() && input->on_token) input->on_token(held.c_str(), input->user_data);
+    full_text << held;
 
     // update output and profiler data
     if (res == GENIEX_ERROR_LLM_TOKENIZATION_CONTEXT_LENGTH) {
