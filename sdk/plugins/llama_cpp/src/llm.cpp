@@ -590,6 +590,9 @@ int32_t LlamaLlm::generate(const geniex_LlmGenerateInput* input, geniex_LlmGener
         // entirely after an embedding turn: the next call (text, input_ids, or
         // another input_embd) always starts a full redecode from position 0.
         this->reset();
+    } else if (res != GENIEX_SUCCESS && res != GENIEX_ERROR_LLM_TOKENIZATION_CONTEXT_LENGTH) {
+        // The prompt was only partly decoded, possibly after a shift dropped its start.
+        this->reset();
     } else {
         this->n_past_global = prompt_len + generated_tokens.size();
         this->past_prompt_tokens.insert(this->past_prompt_tokens.end(), embd_inp.begin(), embd_inp.end());
