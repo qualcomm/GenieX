@@ -121,6 +121,9 @@ func TestParseFiles(t *testing.T) {
 	audio := filepath.Join(tmp, "clip.wav")
 	mustWriteFile(t, audio)
 
+	upperAudio := filepath.Join(tmp, "REC.WAV")
+	mustWriteFile(t, upperAudio)
+
 	cases := []struct {
 		name       string
 		input      string
@@ -151,6 +154,12 @@ func TestParseFiles(t *testing.T) {
 			name:       "audio file routed separately",
 			input:      `transcribe "` + audio + `"`,
 			wantAudios: []string{audio},
+			wantPrompt: "transcribe",
+		},
+		{
+			name:       "audio extension in upper case",
+			input:      `transcribe "` + upperAudio + `"`,
+			wantAudios: []string{upperAudio},
 			wantPrompt: "transcribe",
 		},
 		{
