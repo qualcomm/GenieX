@@ -87,6 +87,25 @@ func TestSaveURIToTempFile_WebP_DataURI(t *testing.T) {
 	}
 }
 
+func TestSaveURIToTempFile_FileURI(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "a b.txt")
+	if err := os.WriteFile(source, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := strings.ReplaceAll(filepath.ToSlash(source), " ", "%20")
+	for _, uri := range []string{"file://" + path, "file:///" + strings.TrimPrefix(path, "/")} {
+		resultPath, err := SaveURIToTempFile(uri)
+		if err != nil {
+			t.Errorf("%s: %v", uri, err)
+			continue
+		}
+		defer os.Remove(resultPath)
+		if got, _ := os.ReadFile(resultPath); string(got) != "hello" {
+			t.Errorf("%s: content = %q", uri, got)
+		}
+	}
+}
+
 func TestSaveURIToTempFile_PNG(t *testing.T) {
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
