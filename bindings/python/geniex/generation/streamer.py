@@ -39,6 +39,12 @@ class TextIteratorStreamer:
         """Stop generation at the next token boundary."""
         self._cancelled.set()
 
+    def _stop(self) -> None:
+        self.cancel()
+        # A model freed by the generation thread itself has nothing left to wait for.
+        if self._thread is not None and self._thread is not threading.current_thread():
+            self._thread.join()
+
     def _make_callback(self) -> geniex_token_callback:
         q = self._queue
         cancelled = self._cancelled
