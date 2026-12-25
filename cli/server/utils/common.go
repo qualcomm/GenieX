@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 
 	_ "golang.org/x/image/webp"
@@ -66,6 +67,10 @@ func SaveURIToTempFile(uri string) (string, error) {
 			data = []byte(decoded)
 		}
 	case "file", "":
+		// file:///C:/x parses to path "/C:/x", and file://C:/x to host "C:".
+		if p := strings.TrimPrefix(u.Host+u.Path, "/"); filepath.VolumeName(p) != "" {
+			u.Path = p
+		}
 		data, err = os.ReadFile(u.Path)
 		if err != nil {
 			return "", err
