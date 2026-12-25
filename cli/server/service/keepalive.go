@@ -232,6 +232,7 @@ func keepAliveGet[T any](name string, param types.ModelParam, session utils.Sess
 		if param.Spec.Type != "" && param.Spec.DraftModel != "" {
 			p, perr := resolveDraftModelPath(param.Spec.DraftModel)
 			if perr != nil {
+				keepAlive.setStatus(nil)
 				return nil, false, perr
 			}
 			draftPath = p
