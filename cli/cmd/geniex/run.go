@@ -133,6 +133,10 @@ func runCompletions(ctx context.Context, name string, modelType geniex_sdk.Model
 	if err != nil {
 		return err
 	}
+	stopSequences, err := loadStopSequences()
+	if err != nil {
+		return err
+	}
 	var samplerOptions []option.RequestOption
 	for _, f := range samplerFlagFields {
 		if samplerFlags.Changed(f.name) {
@@ -230,6 +234,7 @@ func runCompletions(ctx context.Context, name string, modelType geniex_sdk.Model
 				Model:               name,
 				StreamOptions:       openai.ChatCompletionStreamOptionsParam{IncludeUsage: openai.Opt(true)},
 				MaxCompletionTokens: openai.Int(int64(maxTokens)),
+				Stop:                openai.ChatCompletionNewParamsStopUnion{OfStringArray: stopSequences},
 			}, append(samplerOptions,
 				option.WithResponseInto(&response),
 				option.WithJSONSet("enable_think", enableThink),
