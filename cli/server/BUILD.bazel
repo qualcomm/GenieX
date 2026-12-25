@@ -23,7 +23,12 @@ go_library(
 go_cgo_test(
     name = "server_test",
     srcs = [
+        "route_test.go",
         "server_test.go",
     ],
     embed = [":server"],
+    deps = [
+        "//cli/server/middleware",
+        "@com_github_gin_gonic_gin//:gin",
+    ],
 )
