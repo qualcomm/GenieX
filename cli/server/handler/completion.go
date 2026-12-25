@@ -218,6 +218,7 @@ func Completions(c *gin.Context) {
 		// blocking
 		out, err := p.Generate(geniex_sdk.LlmGenerateInput{
 			PromptUTF8: prompt,
+			OnToken:    stopOnDisconnect(c.Request.Context(), func(string) bool { return true }),
 			Config:     genConfig,
 		})
 		// A prompt that never fit is a 400; a window exhausted mid-generation is a

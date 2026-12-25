@@ -4,6 +4,7 @@
 package handler
 
 import (
+	"context"
 	"strings"
 
 	"github.com/openai/openai-go/v3"
@@ -32,6 +33,11 @@ func plainClass(token string) thinkfsm.Event {
 
 func reasoningClass() tokenClass {
 	return thinkfsm.New().Feed
+}
+
+// stopOnDisconnect ends a blocking generation once the client is gone.
+func stopOnDisconnect(ctx context.Context, onToken func(string) bool) func(string) bool {
+	return func(token string) bool { return ctx.Err() == nil && onToken(token) }
 }
 
 func sink(class tokenClass, content, reasoning *strings.Builder) func(string) bool {

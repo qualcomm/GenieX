@@ -457,7 +457,7 @@ func runChat[T, M any](c *gin.Context, param ChatCompletionRequest, modelParam t
 			Tools:    tools,
 			Sampler:  sampler,
 			Fresh:    acquired.Fresh,
-		}, prepare, onToken)
+		}, prepare, stopOnDisconnect(c.Request.Context(), onToken))
 		// A prompt that never fit is a 400; a window exhausted mid-generation is a
 		// normal truncated completion (finish_reason=length), handled below.
 		if errors.Is(err, geniex_sdk.ErrLlmGenerationPromptTooLong) {
