@@ -93,7 +93,7 @@ import Feedback from "/snippets/page-feedback.mdx";
   </Accordion>
 
   <Accordion title="VLM with `--compute npu` aborts with `HTP0 buffer mapping failed` (SIGABRT)">
-    By default the vision encoder (mmproj) shares the single HTP session with the language model, and on some devices (e.g. QCS9075) the two don't fit together. Give the vision encoder its own HTP session:
+    The vision encoder (mmproj) shares the language model's HTP session when `GGML_HEXAGON_DEVICES` leaves none spare, and on some devices (e.g. QCS9075) the two don't fit together. Give the vision encoder its own HTP session:
 
     ```bash bash
     GGML_HEXAGON_DEVICES=2 geniex infer unsloth/Qwen3-VL-2B-Instruct-GGUF:Q4_0 --compute HTP0 --vit-compute HTP1

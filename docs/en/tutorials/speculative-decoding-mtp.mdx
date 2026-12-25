@@ -119,16 +119,16 @@ Paste this straight into the built-in Swagger UI at `http://127.0.0.1:18181` to 
 
 ## **Spreading across multiple HTP cores**
 
-On devices with multiple DSP subsystems (e.g. Snapdragon X2 Elite with four HTP cores), you can spread the workload by passing a comma-separated device list to `--compute`. Set `GGML_HEXAGON_DEVICES` to the number of device IDs so the Hexagon backend opens all of them (`GGML_HEXAGON_NDEV` is its deprecated name):
+You can spread a model's layers across several HTP sessions by passing a comma-separated device list to `--compute`. Set `GGML_HEXAGON_DEVICES` to the number of device IDs, plus one for a VLM such as Gemma 4 (`GGML_HEXAGON_NDEV` is its deprecated name):
 
 ```bash
-GGML_HEXAGON_DEVICES=4 geniex infer google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0 \
+GGML_HEXAGON_DEVICES=5 geniex infer google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0 \
   --compute HTP0,HTP1,HTP2,HTP3 \
   --spec-type draft-mtp \
   --draft-model RachidAR/gemma-4-26B-A4B-it-qat-assistant-q4_0-gguf:Q4_0
 ```
 
-<Note>The device list bypasses the `npu` / `hybrid` aliases — `npu` pins `HTP0` alone, while a comma-separated list distributes across all named cores. `qairt` models coerce a device list to NPU with a warning.</Note>
+<Note>The device list bypasses the `npu` / `hybrid` aliases — `npu` pins `HTP0` alone, while a comma-separated list distributes across all named sessions. `qairt` models coerce a device list to NPU with a warning.</Note>
 
 ## **Next steps**
 

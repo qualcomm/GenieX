@@ -93,7 +93,7 @@ import Feedback from "/snippets/page-feedback.mdx";
   </Accordion>
 
   <Accordion title="VLM 使用 `--compute npu` 时崩溃（SIGABRT），日志出现 `HTP0 buffer mapping failed`">
-    默认情况下，视觉编码器（mmproj）与语言模型共用同一个 HTP session，在部分设备（如 QCS9075）上两者无法同时放下。为视觉编码器单独分配一个 HTP session：
+    当 `GGML_HEXAGON_DEVICES` 没有留出空闲的 session 时，视觉编码器（mmproj）会与语言模型共用同一个 HTP session，在部分设备（如 QCS9075）上两者无法同时放下。为视觉编码器单独分配一个 HTP session：
 
     ```bash bash
     GGML_HEXAGON_DEVICES=2 geniex infer unsloth/Qwen3-VL-2B-Instruct-GGUF:Q4_0 --compute HTP0 --vit-compute HTP1
