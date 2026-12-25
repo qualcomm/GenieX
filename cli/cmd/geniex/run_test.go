@@ -81,3 +81,35 @@ func TestGrammarForRun(t *testing.T) {
 		})
 	}
 }
+
+func TestRunSendsStopSequences(t *testing.T) {
+	resetServeTestViper(t)
+	viper.SetDefault("host", "")
+	previousClient, previousPrompt, previousStop := client, prompt, stop
+	t.Cleanup(func() { client, prompt, stop = previousClient, previousPrompt, previousStop })
+
+	var last string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		last = string(body)
+		if strings.Contains(last, `"stream":true`) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"model_type":"llm"}`)
+	}))
+	defer server.Close()
+	t.Setenv("GENIEX_HOST", strings.TrimPrefix(server.URL, "http://"))
+
+	cmd := run()
+	cmd.SetArgs([]string{"org/model", "--stop", "END", "-p", "hi"})
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if want := `"stop":["END"]`; !strings.Contains(last, want) {
+		t.Errorf("request = %s, want it to contain %s", last, want)
+	}
+}
