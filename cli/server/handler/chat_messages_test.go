@@ -334,3 +334,13 @@ func TestBuildLLMMessagesToolContentParts(t *testing.T) {
 		t.Fatalf("messages = %+v, want one message with content \"ab\"", messages)
 	}
 }
+
+func TestBuildLLMMessagesJoinsTextParts(t *testing.T) {
+	for _, role := range []string{"system", "user", "assistant"} {
+		c, param := bindRequest(t, `{"messages":[{"role":"`+role+`","content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}]}`)
+		messages, ok := buildLLMMessages(c, param)
+		if !ok || len(messages) != 1 || messages[0].Content != "ab" {
+			t.Errorf("%s: messages = %+v, want one message with content \"ab\"", role, messages)
+		}
+	}
+}
