@@ -759,6 +759,28 @@ def test_prefix_rollback_after_context_shift(llama_cpp_llm_paths, device_map):
 
 @pytest.mark.llm
 @pytest.mark.parametrize('device_map', ['cpu'])
+def test_rejected_prompt_does_not_corrupt_prefix_cache(llama_cpp_llm_paths, device_map):
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        _LLM.id,
+        precision=_LLM.precision,
+        device_map=device_map,
+        n_ctx=512,
+    ) as llm:
+
+        def generate(content):
+            return llm.generate(_chat_prompt(llm, content), max_new_tokens=8, temperature=GREEDY_TEMPERATURE, seed=0)
+
+        generate('Say hello briefly.')
+        with pytest.raises(geniex.GenieXError):
+            generate('banana ' * 1000)
+        after = generate('Say hello briefly.')
+
+    # The system prompt was shifted out of the cache, so it must be decoded again.
+    assert after.profile.prompt_tokens == after.profile.total_prompt_tokens
+
+
+@pytest.mark.llm
+@pytest.mark.parametrize('device_map', ['cpu'])
 def test_context_shift_not_triggered_when_nctx_is_ample(llama_cpp_llm_paths, device_map):
     with geniex.AutoModelForCausalLM.from_pretrained(
         _LLM.id,
