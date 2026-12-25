@@ -236,8 +236,17 @@ def _apply_meta(profile: ProfileData, meta: dict | None) -> ProfileData:
     return profile
 
 
+def _stop_stream(model: 'GenieXLLM | GenieXVLM') -> None:
+    """Stop a stream the caller left early: the native handle serves one call at a time."""
+    if model._streamer is not None:
+        model._streamer._stop()
+        model._streamer = None
+
+
 class GenieXLLM:
     """LLM handle returned by :meth:`AutoModelForCausalLM.from_pretrained`."""
+
+    _streamer: TextIteratorStreamer | None = None
 
     def __init__(self, handle: c_void_p, meta: dict | None = None) -> None:
         self._handle = handle
@@ -389,6 +398,7 @@ class GenieXLLM:
             max_new_tokens, stop, sampler, [], [], sliding_window, sliding_window_n_keep
         )
 
+        _stop_stream(self)
         if stream:
             return self._generate_stream(
                 prompt, cfg, sampler, _sa, _ia, _aa, input_embd=input_embd, input_embd_dim=input_embd_dim
@@ -453,11 +463,13 @@ class GenieXLLM:
             _check(rc)
             return GenerateOutput.from_raw(full, profile)
 
+        self._streamer = streamer
         streamer.start(_run)
         return streamer
 
     def reset(self) -> None:
         """Clear KV cache and reset sampler state."""
+        _stop_stream(self)
         lib = load_library()
         _check(lib.geniex_llm_reset(self._handle))
 
@@ -488,6 +500,7 @@ class GenieXLLM:
             raise ValueError('input_ids or prompt must be provided')
         if top_n < 0:
             raise ValueError('top_n must be >= 0')
+        _stop_stream(self)
         lib = load_library()
 
         n = len(input_ids) if input_ids else 0
@@ -519,6 +532,7 @@ class GenieXLLM:
 
     def save_kv_cache(self, path: str) -> None:
         """Save the current KV cache to ``path``."""
+        _stop_stream(self)
         lib = load_library()
         inp = geniex_KvCacheSaveInput(path=path.encode())
         out = geniex_KvCacheSaveOutput()
@@ -526,6 +540,7 @@ class GenieXLLM:
 
     def load_kv_cache(self, path: str) -> None:
         """Restore a previously saved KV cache from ``path``."""
+        _stop_stream(self)
         lib = load_library()
         inp = geniex_KvCacheLoadInput(path=path.encode())
         out = geniex_KvCacheLoadOutput()
@@ -534,6 +549,7 @@ class GenieXLLM:
     def close(self) -> None:
         """Release the C handle. Idempotent."""
         if self._handle:
+            _stop_stream(self)
             lib = load_library()
             lib.geniex_llm_destroy(self._handle)
             self._handle = None  # type: ignore[assignment]
@@ -602,6 +618,8 @@ def _build_vlm_messages(messages: list[dict]):
 
 class GenieXVLM:
     """VLM handle returned by :meth:`AutoModelForVision2Seq.from_pretrained`."""
+
+    _streamer: TextIteratorStreamer | None = None
 
     def __init__(self, handle: c_void_p, meta: dict | None = None) -> None:
         self._handle = handle
@@ -731,6 +749,7 @@ class GenieXVLM:
         )
         cfg, _sa, _ia, _aa = _build_gen_config(max_new_tokens, stop, sampler, images, audios)
 
+        _stop_stream(self)
         if stream:
             return self._generate_stream(prompt, cfg, sampler, _sa, _ia, _aa)
         return self._generate_blocking(prompt, cfg, sampler, _sa, _ia, _aa)
@@ -784,6 +803,7 @@ class GenieXVLM:
             _check(rc)
             return GenerateOutput.from_raw(full, profile)
 
+        self._streamer = streamer
         streamer.start(_run)
         return streamer
 
@@ -799,12 +819,14 @@ class GenieXVLM:
 
     def reset(self) -> None:
         """Clear KV cache and reset sampler state."""
+        _stop_stream(self)
         lib = load_library()
         _check(lib.geniex_vlm_reset(self._handle))
 
     def close(self) -> None:
         """Release the C handle. Idempotent."""
         if self._handle:
+            _stop_stream(self)
             lib = load_library()
             lib.geniex_vlm_destroy(self._handle)
             self._handle = None  # type: ignore[assignment]
