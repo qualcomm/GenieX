@@ -40,10 +40,19 @@ import Feedback from "/snippets/page-feedback.mdx";
     Expand-Archive bench.zip -DestinationPath bench
     ```
 
+    让当前 session 使用压缩包中的 `.dll` 文件。如果不设置，`geniex-bench` 可能无法启动（退出码 `0xC0000135`）；如果已安装 GenieX CLI，则会加载并测试 CLI 自带的版本：
+
+    ```powershell windows
+    $BENCH_DIR = (Resolve-Path .\bench\geniex-bench-windows-arm64-*).Path
+    $env:PATH = "$BENCH_DIR\lib;$env:PATH"
+    $env:GENIEX_PLUGIN_PATH = "$BENCH_DIR\lib"
+    $BENCH = "$BENCH_DIR\bin\geniex-bench.exe"
+    ```
+
     验证二进制文件可正常启动：
 
     ```powershell windows
-    .\bench\bin\geniex-bench.exe --help
+    & $BENCH --help
     ```
   </Tab>
   <Tab title="Linux ARM64">
@@ -79,7 +88,7 @@ import Feedback from "/snippets/page-feedback.mdx";
 <Tabs>
   <Tab title="Windows ARM64">
     ```powershell windows
-    .\bench\bin\geniex-bench.exe `
+    & $BENCH `
       --plugin llama_cpp --device npu `
       -m bartowski/Qwen_Qwen3-0.6B-GGUF:Q4_0
     ```
@@ -114,7 +123,6 @@ import Feedback from "/snippets/page-feedback.mdx";
 <Tabs>
   <Tab title="Windows ARM64">
     ```powershell windows
-    $BENCH = ".\bench\bin\geniex-bench.exe"
     $MODEL = "bartowski/Qwen_Qwen3-1.7B-GGUF:Q4_0"
 
     & $BENCH --plugin llama_cpp --device cpu    -m $MODEL
