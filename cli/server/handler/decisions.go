@@ -410,7 +410,7 @@ func Decisions(c *gin.Context) {
 	if paths.ModelType == geniex_sdk.ModelTypeVLM {
 		// Media files must outlive all per-question SDK forwards in this request.
 		for _, url := range input.ImageURLs {
-			image, err := utils.SaveURIToTempFile(url)
+			image, err := utils.SaveURIToTempFile(c.Request.Context(), url)
 			if err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
@@ -419,7 +419,7 @@ func Decisions(c *gin.Context) {
 			defer os.Remove(image)
 		}
 		for _, url := range input.AudioURLs {
-			audio, err := utils.SaveURIToTempFile(url)
+			audio, err := utils.SaveURIToTempFile(c.Request.Context(), url)
 			if err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return

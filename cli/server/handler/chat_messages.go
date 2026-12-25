@@ -228,7 +228,7 @@ func buildVLMMessages(c *gin.Context, param ChatCompletionRequest) (messages []g
 						Text: *ct.GetText(),
 					})
 				case "image_url":
-					file, err := utils.SaveURIToTempFile(ct.GetImageURL().URL)
+					file, err := utils.SaveURIToTempFile(c.Request.Context(), ct.GetImageURL().URL)
 					slog.Debug("Saved image file", "file", file)
 					if err != nil {
 						c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error()})
@@ -245,7 +245,7 @@ func buildVLMMessages(c *gin.Context, param ChatCompletionRequest) (messages []g
 					if !strings.HasPrefix(data, "data:") {
 						data = "data:audio/" + audio.Format + ";base64," + data
 					}
-					file, err := utils.SaveURIToTempFile(data)
+					file, err := utils.SaveURIToTempFile(c.Request.Context(), data)
 					slog.Debug("Saved audio file", "file", file)
 					if err != nil {
 						c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error()})

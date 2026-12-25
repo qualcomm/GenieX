@@ -5,9 +5,13 @@ package utils
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
+	"errors"
 	"image"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,7 +42,7 @@ func TestSaveURIToTempFile_WebP(t *testing.T) {
 	tmpWebP.Close()
 
 	// Test conversion via file path
-	resultPath, err := SaveURIToTempFile(tmpWebP.Name())
+	resultPath, err := SaveURIToTempFile(t.Context(), tmpWebP.Name())
 	if err != nil {
 		t.Fatalf("SaveURIToTempFile failed: %v", err)
 	}
@@ -68,7 +72,7 @@ func TestSaveURIToTempFile_WebP_DataURI(t *testing.T) {
 	webpData := "UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAQAcJaQAA3AA/v3AgAA="
 	dataURI := "data:image/webp;base64," + webpData
 
-	resultPath, err := SaveURIToTempFile(dataURI)
+	resultPath, err := SaveURIToTempFile(t.Context(), dataURI)
 	if err != nil {
 		t.Fatalf("SaveURIToTempFile failed for data URI: %v", err)
 	}
@@ -97,7 +101,7 @@ func TestSaveURIToTempFile_PNG(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resultPath, err := SaveURIToTempFile(source)
+	resultPath, err := SaveURIToTempFile(t.Context(), source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,5 +112,17 @@ func TestSaveURIToTempFile_PNG(t *testing.T) {
 	}
 	if !bytes.Equal(got, buf.Bytes()) {
 		t.Error("PNG input was modified")
+	}
+}
+
+func TestSaveURIToTempFileStopsWithContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	s := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		cancel()
+		<-r.Context().Done() // never answers
+	}))
+	defer s.Close()
+	if _, err := SaveURIToTempFile(ctx, s.URL); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }
