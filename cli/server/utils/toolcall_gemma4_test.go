@@ -84,6 +84,39 @@ func TestParseGemma4ToolCalls(t *testing.T) {
 			want: []toolCallFn{{Name: "f", Arguments: `{"x":1}`}},
 		},
 		{
+			// Gemma 4 sometimes quotes keys; llama.cpp's gemma4-dict-key accepts these
+			name: "key in string delimiters",
+			resp: `<|tool_call>call:f{<|"|>device_id<|"|>:<|"|>x<|"|>,n:1}<tool_call|>`,
+			want: []toolCallFn{{Name: "f", Arguments: `{"device_id":"x","n":1}`}},
+		},
+		{
+			name: "double- and single-quoted keys",
+			resp: `<|tool_call>call:f{"device_id":<|"|>x<|"|>, 'n' : 1}<tool_call|>`,
+			want: []toolCallFn{{Name: "f", Arguments: `{"device_id":"x","n":1}`}},
+		},
+		{
+			name: "quoted key in a nested dict",
+			resp: `<|tool_call>call:act{action:{"action":<|"|>CLICK<|"|>,point:[1,2]}}<tool_call|>`,
+			want: []toolCallFn{{Name: "act", Arguments: `{"action":{"action":"CLICK","point":[1,2]}}`}},
+		},
+		{
+			name: "quoted key may hold ':' and '}'",
+			resp: `<|tool_call>call:f{"a:b}":1}<tool_call|>`,
+			want: []toolCallFn{{Name: "f", Arguments: `{"a:b}":1}`}},
+		},
+		{
+			name: "empty quoted key rejected",
+			resp: `<|tool_call>call:f{"":1}<tool_call|>`,
+		},
+		{
+			name: "unterminated quoted key",
+			resp: `<|tool_call>call:f{"a:1}<tool_call|>`,
+		},
+		{
+			name: "quoted key without a colon",
+			resp: `<|tool_call>call:f{"a" 1}<tool_call|>`,
+		},
+		{
 			name: "no tool call marker",
 			resp: "just some plain text",
 		},
