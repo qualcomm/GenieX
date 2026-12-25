@@ -29,6 +29,14 @@ func contentText(msg openai.ChatCompletionMessageParamUnion) string {
 			b.WriteString(ct.Text)
 		}
 		return b.String()
+	case *[]openai.ChatCompletionContentPartUnionParam:
+		var b strings.Builder
+		for _, ct := range *content {
+			if *ct.GetType() == "text" {
+				b.WriteString(*ct.GetText())
+			}
+		}
+		return b.String()
 	case *[]openai.ChatCompletionAssistantMessageParamContentArrayOfContentPartUnion:
 		var b strings.Builder
 		for _, ct := range *content {
@@ -108,28 +116,10 @@ func buildLLMMessages(c *gin.Context, param ChatCompletionRequest) (messages []g
 		}
 
 		switch content := msg.GetContent().AsAny().(type) {
-		case *string:
-			messages = append(messages, geniex_sdk.LlmChatMessage{
-				Role:    geniex_sdk.LlmRole(*msg.GetRole()),
-				Content: *content,
-			})
-
-		case *[]openai.ChatCompletionContentPartTextParam:
-			for _, ct := range *content {
-				messages = append(messages, geniex_sdk.LlmChatMessage{
-					Role:    geniex_sdk.LlmRole(*msg.GetRole()),
-					Content: ct.Text,
-				})
-			}
+		case *string, *[]openai.ChatCompletionContentPartTextParam:
 		case *[]openai.ChatCompletionContentPartUnionParam:
 			for _, ct := range *content {
-				switch *ct.GetType() {
-				case "text":
-					messages = append(messages, geniex_sdk.LlmChatMessage{
-						Role:    geniex_sdk.LlmRole(*msg.GetRole()),
-						Content: *ct.GetText(),
-					})
-				default:
+				if *ct.GetType() != "text" {
 					slog.Error("Not support content part type", "type", *ct.GetType())
 					c.JSON(http.StatusBadRequest, map[string]any{"error": "not support content part type"})
 					return nil, false
@@ -137,24 +127,22 @@ func buildLLMMessages(c *gin.Context, param ChatCompletionRequest) (messages []g
 			}
 		case *[]openai.ChatCompletionAssistantMessageParamContentArrayOfContentPartUnion:
 			for _, ct := range *content {
-				switch *ct.GetType() {
-				case "text":
-					messages = append(messages, geniex_sdk.LlmChatMessage{
-						Role:    geniex_sdk.LlmRole(*msg.GetRole()),
-						Content: *ct.GetText(),
-					})
-				default:
+				if *ct.GetType() != "text" {
 					slog.Error("Not support content part type", "type", *ct.GetType())
 					c.JSON(http.StatusBadRequest, map[string]any{"error": "not support content part type"})
 					return nil, false
 				}
 			}
-
 		default:
 			slog.Error("Unknown content type in message", "content_type", fmt.Sprintf("%T", content))
 			c.JSON(http.StatusBadRequest, map[string]any{"error": "unknown content type"})
 			return nil, false
 		}
+		// One message per request message: templates may reject or drop a repeated role.
+		messages = append(messages, geniex_sdk.LlmChatMessage{
+			Role:    geniex_sdk.LlmRole(*msg.GetRole()),
+			Content: contentText(msg),
+		})
 	}
 	return messages, true
 }
