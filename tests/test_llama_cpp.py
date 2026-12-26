@@ -16,6 +16,7 @@ from pathlib import Path
 import geniex
 import pytest
 from geniex._ffi._api import GENIEX_ERROR_COMMON_INVALID_INPUT
+from geniex._ffi._types import geniex_token_callback
 
 from _models import matrix, primary, pull_cells
 from _quality_data import (
@@ -155,12 +156,151 @@ def test_llm_prefix_cache_fallback(geniex_session, device_map):
             return llm.generate(prompt, max_new_tokens=8, temperature=GREEDY_TEMPERATURE, seed=LLM_QUALITY_SEED)
 
         generate(prompts[0])
+        runs = []
         for prompt in prompts:
             reused = generate(prompt)
             llm.reset()
             fresh = generate(prompt)
             assert reused.text == fresh.text
-            assert reused.profile.prompt_tokens == fresh.profile.prompt_tokens > 1
+            runs.append((reused.profile.prompt_tokens, fresh.profile.prompt_tokens))
+
+    # LFM3's convolution state can't be rolled back. Repeating the cached prompt restores the checkpoint saved
+    # shortly before its end; the other prompts depart before any checkpoint, so they're read in full.
+    (same_reused, same_fresh), *others = runs
+    assert 0 < same_reused < same_fresh, runs
+    assert all(reused == fresh > 1 for reused, fresh in others), runs
+
+
+@pytest.mark.llm
+@pytest.mark.parametrize('device_map', ['cpu'])
+def test_llm_hybrid_checkpoint_after_user_message(geniex_session, cached, device_map):
+    # Qwen3.5's template drops the thinking of turns before the last user message, so the next user message
+    # departs from the cache where the turn's first reply began. Its linear-attention state can't be rolled
+    # back there, so the checkpoint saved near the end of that first prompt has to outlast the turn's tool steps.
+    model_path = os.environ.get('GENIEX_TEST_MTP_MODEL') or cached(_MTP_QWEN35).model_path
+    notes = '\n'.join(f'Note {i}: the harbour log records calm seas.' for i in range(1, 11))
+    cities = ['Paris', 'London', 'Rome', 'Oslo', 'Lima']
+    history = [
+        {'role': 'system', 'content': f'Use the tools when they help. Notes:\n{notes}'},
+        {'role': 'user', 'content': f'What is the weather in {", ".join(cities)}?'},
+    ]
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        # The model ships an mmproj; spec_type keeps it on the LLM path.
+        model_path,
+        model_name=_MTP_QWEN35.id,
+        device_map=f'llama_cpp:{device_map}',
+        spec_type='none',
+        # One-token ubatches make a restored prefill do the same arithmetic as a fresh one wherever the prompt
+        # is split, so their replies must match exactly. Other sizes can flip a near-tie within 32 tokens.
+        n_ubatch=1,
+    ) as llm:
+
+        def generate(messages):
+            prompt = llm.tokenizer.apply_chat_template(
+                messages, tokenize=False, add_generation_prompt=True, enable_thinking=True, tools=[_WEATHER_TOOL]
+            )
+            # Long enough for the thinking to reach the turn's details, which a wrong state changes.
+            return llm.generate(prompt, max_new_tokens=32, temperature=GREEDY_TEMPERATURE, seed=LLM_QUALITY_SEED)
+
+        first = generate(history)
+        # More tool steps than the plugin keeps checkpoints. Each departs from the cache where the model's own
+        # reply began, since the history carries a different one.
+        for index, city in enumerate(cities, start=1):
+            call = {
+                'id': f'call_{index}',
+                'type': 'function',
+                'function': {'name': 'get_weather', 'arguments': json.dumps({'city': city})},
+            }
+            history += [
+                {
+                    'role': 'assistant',
+                    'content': '',
+                    'reasoning_content': f'Next I need the weather in {city}.',
+                    'tool_calls': [call],
+                },
+                {'role': 'tool', 'tool_call_id': call['id'], 'content': f'{city}: {10 + index} C, clear.'},
+            ]
+            step = generate(history)
+        last_step = list(history)
+        history += [
+            {'role': 'assistant', 'content': 'All five are clear.'},
+            {'role': 'user', 'content': 'Which city was the warmest?'},
+        ]
+        reused = generate(history)
+        llm.reset()
+        step_fresh = generate(last_step)
+        llm.reset()
+        fresh = generate(history)
+
+    assert step.text == step_fresh.text
+    assert reused.text == fresh.text
+    turn = fresh.profile.prompt_tokens - first.profile.prompt_tokens
+    assert reused.profile.prompt_tokens < turn + 16, (
+        'expected to read only the turn since the first request, not the system message before it; '
+        f'prompt_tokens={reused.profile.prompt_tokens}, turn={turn}, first={first.profile.prompt_tokens}'
+    )
+
+
+@pytest.mark.llm
+@pytest.mark.parametrize('device_map', ['cpu'])
+def test_llm_hybrid_checkpoint_dropped_by_shift(geniex_session, device_map):
+    # A context shift moves the cache's positions, so a checkpoint saved before it no longer fits the cache. The second
+    # prompt departs right after the first one's checkpoint, which the reply's shift must have dropped.
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        'LiquidAI/LFM3-1.7B-GGUF',
+        precision='Q4_0',
+        device_map=device_map,
+        # llama.cpp can shift LFM3 only in a context no larger than its sliding-window cache.
+        n_ctx=512,
+    ) as llm:
+
+        def generate(prompt, max_new_tokens):
+            return llm.generate(
+                prompt, max_new_tokens=max_new_tokens, temperature=GREEDY_TEMPERATURE, seed=LLM_QUALITY_SEED
+            )
+
+        items = ' '.join(f'item{i}' for i in range(190))
+        prompt = _chat_prompt(llm, f'{items}\nCount upwards from 1, one number per line, and never stop.')
+        first = generate(prompt, 110)
+        room = 512 - first.profile.total_prompt_tokens
+        assert 0 < room < first.profile.generated_tokens - 1, 'no context shift happened in the reply'
+        follow = prompt + 'The first item is'
+        reused = generate(follow, 8)
+        llm.reset()
+        fresh = generate(follow, 8)
+    assert reused.text == fresh.text
+    assert reused.profile.prompt_tokens == fresh.profile.prompt_tokens > 1
+
+
+@pytest.mark.llm
+@pytest.mark.parametrize('device_map', ['cpu'])
+def test_llm_refused_token_is_read_next_turn(geniex_session, device_map, monkeypatch):
+    # The token a callback stops the reply on is never decoded. A caller can still keep it and send it back, so the next
+    # prompt has to read it, or checkpoints would be saved on a cache that lacks it.
+    taken = []
+
+    @geniex_token_callback
+    def stop_on_sixth(token, _userdata):
+        taken.append(token.decode())
+        return len(taken) < 6
+
+    monkeypatch.setattr(geniex.TextIteratorStreamer, '_make_callback', lambda self: stop_on_sixth)
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        'LiquidAI/LFM3-1.7B-GGUF',
+        precision='Q4_0',
+        device_map=device_map,
+    ) as llm:
+        prompt = _chat_prompt(llm, 'Repeat the word amber 200 times. ' + 'amber ' * 20)
+        stopped = llm.generate(
+            prompt, max_new_tokens=32, temperature=GREEDY_TEMPERATURE, seed=LLM_QUALITY_SEED, stream=True
+        )
+        list(stopped)
+        assert stopped.output.profile.stop_reason == 'user' and len(taken) == 6
+        resumed = llm.generate(
+            prompt + ''.join(taken) + ' Stop.', max_new_tokens=1, temperature=GREEDY_TEMPERATURE, seed=LLM_QUALITY_SEED
+        )
+    cached = resumed.profile.total_prompt_tokens - resumed.profile.prompt_tokens
+    assert cached == stopped.output.profile.total_prompt_tokens + len(taken) - 1
 
 
 def _quality_misses(llm, budget: int) -> list[str]:
