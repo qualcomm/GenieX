@@ -22,6 +22,15 @@ func TestParseJSONToolCalls(t *testing.T) {
 			want: []toolCallFn{{Name: "get_weather", Arguments: `{"city": "Beijing"}`}},
 		},
 		{
+			name: "llama 3 parameters key",
+			resp: `{"name": "get_weather", "parameters": {"city": "Beijing"}}`,
+			want: []toolCallFn{{Name: "get_weather", Arguments: `{"city": "Beijing"}`}},
+		},
+		{
+			name: "tool definition is not a call",
+			resp: `{"name": "get_weather", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}}}`,
+		},
+		{
 			name: "string arguments",
 			resp: `{"name": "echo", "arguments": "hello"}`,
 			want: []toolCallFn{{Name: "echo", Arguments: "hello"}},
