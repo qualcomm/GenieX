@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -16,6 +17,60 @@ import (
 
 	geniex_sdk "github.com/qualcomm/GenieX/bindings/go"
 )
+
+func TestChatCompletionsResponseFormat(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.POST("/v1/chat/completions", ChatCompletions)
+	send := func(fields string) *httptest.ResponseRecorder {
+		body := `{"model":"local/response-format-test-missing","messages":[{"role":"user","content":"Hello"}]` + fields + "}"
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+
+	baseline := send("")
+	if baseline.Code != http.StatusBadRequest {
+		t.Fatalf("request for a missing model: got HTTP %d, body %s", baseline.Code, baseline.Body)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		fields string
+		reject bool
+	}{
+		{"text", `,"response_format":{"type":"text"}`, false},
+		{"explicit grammar", `,"grammar_string":"root ::= \"ok\""`, false},
+		{"JSON object", `,"response_format":{"type":"json_object"}`, true},
+		{"JSON schema", `,"response_format":{"type":"json_schema","json_schema":{"name":"person","schema":{"type":"object"}}}`, true},
+		{"streaming JSON schema", `,"stream":true,"response_format":{"type":"json_schema","json_schema":{"name":"person","schema":{"type":"object"}}}`, true},
+		{"JSON object with grammar", `,"response_format":{"type":"json_object"},"grammar_string":"root ::= \"ok\""`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := send(tc.fields)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("got HTTP %d, want 400, body %s", w.Code, w.Body)
+			}
+			if !tc.reject {
+				if w.Body.String() != baseline.Body.String() {
+					t.Errorf("got %s, want the same model error as a request without response_format: %s", w.Body, baseline.Body)
+				}
+				return
+			}
+			var response struct {
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+				t.Fatalf("expected a JSON error response: %v", err)
+			}
+			if !strings.Contains(response.Error, "response_format") || !strings.Contains(response.Error, "grammar_string") {
+				t.Errorf("expected an unsupported format error with grammar guidance, got %q", response.Error)
+			}
+		})
+	}
+}
 
 func TestWriteChatExecutionErrorStatus(t *testing.T) {
 	for _, tc := range []struct {
