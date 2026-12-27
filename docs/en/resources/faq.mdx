@@ -37,7 +37,7 @@ import Feedback from "/snippets/page-feedback.mdx";
   </Accordion>
 
   <Accordion title="Which runtime is the default?">
-    If you don't pass a compute unit, both `llama_cpp` and `qairt` default to `npu`. For llama_cpp's faster HTP + CPU per-tensor scheduler path, pass `hybrid` explicitly.
+    If you don't pass a compute unit, both `llama_cpp` and `qairt` default to `npu`. With `llama_cpp`, `--compute hybrid` can split model layers across the GPU and NPU. Compare it with `npu` on the same model to see which is faster for your workload.
   </Accordion>
 
   <Accordion title="Which precision (quantization) should I pick?">

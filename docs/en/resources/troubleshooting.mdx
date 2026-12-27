@@ -112,8 +112,8 @@ import Feedback from "/snippets/page-feedback.mdx";
     ```
   </Accordion>
 
-  <Accordion title="`--compute hybrid` runs but at CPU speed (silent NPU fallback)">
-    If the Hexagon driver can't load (see the entry above), `hybrid` still produces correct output — it just runs entirely on CPU, so the failure is silent. Confirm the NPU is actually engaged by running with `GGML_HEX_VERBOSE=1`; you should see `Hexagon Arch version vNN` and a `libggml-htp-vNN.so` session. No such lines means it fell back to CPU.
+  <Accordion title="`--compute hybrid` runs without the NPU">
+    If the Hexagon driver can't load (see the entry above), `hybrid` can still run using an available GPU or the CPU. Set `GGML_HEX_VERBOSE=1` and check for `Hexagon Arch version vNN` and a `libggml-htp-vNN.so` session to verify that the Hexagon backend initialized.
   </Accordion>
 
   <Accordion title="`geniex` exits with 'device is missing CPU features geniex requires'">

@@ -132,8 +132,8 @@ Friendly aliases accepted by `device_map`:
 |----------|------------------------------------|-------------------|----------------------------------------------------------------------------------------------------------------------|
 | `cpu`    | empty `device_id`, `ngl=0`         | `NPU` + warning   | Pure CPU for `llama_cpp`. QAIRT is NPU-only; other aliases are coerced with a stderr warning (no hard error).        |
 | `gpu`    | `GPUOpenCL`                        | `NPU` + warning   | Adreno via `ggml-opencl`.                                                                                            |
-| `npu`    | `HTP0`                             | `NPU`             | Pinned single-session HTP. Deterministic; slower than `hybrid` on LLMs (~30% TTFT).                                  |
-| `hybrid` | empty `device_id`, `ngl=-1`        | `NPU` + warning   | llama.cpp's per-tensor HTP+CPU scheduler — the fast path on Snapdragon.                                              |
+| `npu`    | `HTP0`                             | `NPU`             | Pins `llama_cpp` to one Hexagon NPU session.                                                                          |
+| `hybrid` | empty `device_id`, `ngl=-1`        | `NPU` + warning   | Automatically selects accelerators for `llama_cpp` and can split layers across the GPU and NPU.                     |
 
 `device_map="auto"` (the default) picks `npu` for both `llama_cpp` and
 `qairt`. When the model was pulled via `geniex.model_manager`
