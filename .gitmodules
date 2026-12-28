@@ -4,3 +4,6 @@
 [submodule "third-party/geniex-qairt"]
 	path = third-party/geniex-qairt
 	url = https://github.com/qualcomm/geniex-qairt-plugin
+[submodule "third-party/whisper.cpp"]
+	path = third-party/whisper.cpp
+	url = https://github.com/ggml-org/whisper.cpp

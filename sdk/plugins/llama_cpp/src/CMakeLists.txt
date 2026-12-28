@@ -28,6 +28,8 @@ if(TARGET install-htp-skels)
     add_dependencies(geniex_llama_cpp install-htp-skels)
 endif()
 
+add_dependencies(geniex_llama_cpp whisper)
+
 install(TARGETS geniex_llama_cpp
     LIBRARY DESTINATION lib/llama_cpp
     RUNTIME DESTINATION lib/llama_cpp)

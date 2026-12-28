@@ -12,7 +12,7 @@ Prerequisites:
 - **CMake** — builds the SDK bridge and native plugins via presets in [sdk/CMakePresets.json](sdk/CMakePresets.json).
 - **Docker** — the Linux and Android SDK builds run inside prebuilt toolchain images (`qualcomm/geniex-toolchain-linux`, `qualcomm/geniex-toolchain-android`). A full Windows Snapdragon build additionally needs the Hexagon SDK, OpenCL SDK, and Windows Driver Kit.
 
-Clone with submodules — the SDK vendors `third-party/llama.cpp` and `third-party/geniex-qairt`:
+Clone with submodules — the SDK vendors `third-party/llama.cpp`, `third-party/whisper.cpp` and `third-party/geniex-qairt`:
 
 ```bash
 git clone --recursive https://github.com/qualcomm/GenieX.git
@@ -52,7 +52,7 @@ GitHub runners cover the API and llama_cpp CPU cells (windows-arm64). On real QD
 | [examples/](examples/) | Sample usage (`python/`, `sdk/`). The Android demo app lives in [qualcomm/ai-hub-apps](https://github.com/qualcomm/ai-hub-apps). |
 | [tests/](tests/) | SDK/plugin pytest suite + Go CLI black-box tests + QDC device harness.          |
 | [scripts/](scripts/)   | Bazel helper rules.                                                      |
-| [third-party/](third-party/) | Vendored `llama.cpp` and `geniex-qairt` submodules.               |
+| [third-party/](third-party/) | Vendored `llama.cpp`, `whisper.cpp` and `geniex-qairt` submodules. |
 | [notes/](notes/) | Developer playbooks (build, run, release, bench, AI).                           |
 
 ## Making a change
