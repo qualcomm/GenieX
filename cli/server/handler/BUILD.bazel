@@ -4,6 +4,7 @@ load("//scripts:cgo_test.bzl", "go_cgo_test")
 go_library(
     name = "handler",
     srcs = [
+        "audio.go",
         "chat.go",
         "chat_messages.go",
         "chat_response.go",
@@ -38,6 +39,7 @@ go_library(
 go_cgo_test(
     name = "handler_test",
     srcs = [
+        "audio_test.go",
         "chat_messages_test.go",
         "chat_response_test.go",
         "chat_stream_test.go",

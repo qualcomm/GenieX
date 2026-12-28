@@ -4,13 +4,18 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -112,6 +117,9 @@ func run() *cobra.Command {
 			return fmt.Errorf("server reported an unsupported model type %q for %s", model.ModelType, fullName)
 		}
 
+		if modelType == geniex_sdk.ModelTypeASR {
+			return runTranscriptions(ctx, fullName)
+		}
 		return runCompletions(ctx, fullName, modelType)
 	}
 	return runCmd
@@ -303,5 +311,110 @@ func runCompletions(ctx context.Context, name string, modelType geniex_sdk.Model
 		defer repl.Close()
 		processor.GetPrompt = repl.GetPrompt
 	}
+	return processor.Process()
+}
+
+type transcriptionResponse struct {
+	Text     string `json:"text"`
+	Segments []struct {
+		Start float32 `json:"start"`
+		End   float32 `json:"end"`
+		Text  string  `json:"text"`
+	} `json:"segments"`
+	Words []struct {
+		Word  string  `json:"word"`
+		Start float32 `json:"start"`
+		End   float32 `json:"end"`
+	} `json:"words"`
+}
+
+func postTranscription(ctx context.Context, name, audio string) (*transcriptionResponse, error) {
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	fields := map[string]string{
+		"model":      name,
+		"language":   asrLanguage,
+		"compute":    computeUnit,
+		"power_mode": powerMode,
+		"beam_size":  strconv.Itoa(int(asrBeamSize)),
+	}
+	if asrTimestamps != "none" {
+		fields["response_format"] = "verbose_json"
+		if asrTimestamps == "word" {
+			fields["timestamp_granularities[]"] = "word"
+		}
+	}
+	for k, v := range fields {
+		if v != "" {
+			if err := w.WriteField(k, v); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if audio != "" {
+		f, err := os.Open(audio)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		part, err := w.CreateFormFile("file", filepath.Base(audio))
+		if err != nil {
+			return nil, err
+		}
+		if _, err := io.Copy(part, f); err != nil {
+			return nil, err
+		}
+	}
+	if err := w.Close(); err != nil {
+		return nil, err
+	}
+
+	var res transcriptionResponse
+	var response *http.Response
+	err := client.Post(ctx, "audio/transcriptions", nil, &res,
+		option.WithRequestBody(w.FormDataContentType(), body.Bytes()),
+		option.WithResponseInto(&response))
+	if err != nil {
+		return nil, tagServerError(err, response)
+	}
+	return &res, nil
+}
+
+func runTranscriptions(ctx context.Context, name string) error {
+	spin := render.NewSpinner("loading model...")
+	spin.Start()
+	_, err := postTranscription(ctx, name, "")
+	spin.Stop()
+	if err != nil {
+		return err
+	}
+
+	processor := &common.Processor{
+		Verbose:  verbose,
+		TestMode: testMode,
+		Run: func(line string, _, _ []string, onToken func(string) bool) (string, geniex_sdk.ProfileData, error) {
+			audio := strings.Trim(strings.TrimSpace(line), `"'`)
+			if audio == "" {
+				return "", geniex_sdk.ProfileData{}, common.ErrNoAudio
+			}
+			res, err := postTranscription(ctx, name, audio)
+			if err != nil {
+				return "", geniex_sdk.ProfileData{}, err
+			}
+			for _, s := range res.Segments {
+				onToken(fmt.Sprintf("[%7.2f -> %7.2f] %s\n", s.Start, s.End, strings.TrimSpace(s.Text)))
+			}
+			for _, wd := range res.Words {
+				onToken(fmt.Sprintf("[%7.2f -> %7.2f] %s\n", wd.Start, wd.End, wd.Word))
+			}
+			if len(res.Segments) == 0 && len(res.Words) == 0 {
+				onToken(res.Text)
+			}
+			return res.Text, geniex_sdk.ProfileData{}, nil
+		},
+	}
+	getPrompt, closeRepl := audioPrompter()
+	defer closeRepl()
+	processor.GetPrompt = getPrompt
 	return processor.Process()
 }

@@ -41,6 +41,7 @@ func RegisterAPIv1(r *gin.Engine) {
 	// ==== openai compatible ====
 	g.POST("/completions", handler.Completions)
 	g.POST("/chat/completions", handler.ChatCompletions)
+	g.POST("/audio/transcriptions", handler.Transcriptions)
 
 	// ==== raw logits (prefill-only forward pass; not OpenAI generative logprobs) ====
 	g.POST("/logits", handler.ForwardLogits)
