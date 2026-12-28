@@ -2,6 +2,7 @@
 name = "model-manager"
 version = "0.1.0"
 edition = "2021"
+publish = false
 
 # staticlib is what the SDK links (`geniex_model.lib` / `libgeniex_model.a`);
 # rlib lets integration tests use the Rust API.
