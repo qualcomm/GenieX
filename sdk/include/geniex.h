@@ -87,6 +87,12 @@ typedef enum {
     GENIEX_ERROR_VLM_GENERATION_FAILED   = -201201, /**< Multimodal generation failed */
     GENIEX_ERROR_VLM_PREFIX_REUSE_FAILED = -201202, /**< Cached VLM prefix cannot be reused */
 
+    /* ===== ASR ERRORS (205xxx) ===== */
+
+    GENIEX_ERROR_ASR_TRANSCRIPTION = -205001, /**< ASR transcription failed */
+    GENIEX_ERROR_ASR_AUDIO_FORMAT  = -205002, /**< Unsupported ASR audio format */
+    GENIEX_ERROR_ASR_LANGUAGE      = -205003, /**< Unsupported ASR language */
+
 } geniex_ErrorCode;
 
 /** Get error message string for error code */
@@ -1085,6 +1091,112 @@ typedef struct {
  */
 GENIEX_API int32_t geniex_vlm_generate(
     geniex_VLM* handle, const geniex_VlmGenerateInput* input, geniex_VlmGenerateOutput* output);
+
+/* ========================================================================== */
+/*                              SPEECH RECOGNITION (ASR)                       */
+/* ========================================================================== */
+
+/** ASR transcription configuration */
+typedef struct {
+    const char* timestamps; /** "none" (default when NULL), "segment" or "word" */
+    int32_t     beam_size;  /** Beam search width; 0 = plugin default, 1 = greedy */
+} geniex_AsrConfig;
+
+/** ASR transcription result. Every array has unit_count entries, except timestamps (2 * unit_count). */
+typedef struct {
+    char*   transcript; /** Full transcript (UTF-8, caller must free with geniex_free) */
+    char**  unit_texts; /** Text of each segment or word (array and entries: caller must free with geniex_free) */
+    float*  timestamps; /** [start, end] in seconds for each unit (caller must free with geniex_free) */
+    float*  confidence_scores; /** Mean token probability of each unit (caller must free with geniex_free) */
+    int32_t unit_count;        /** Number of units; 0 when timestamps is "none" */
+} geniex_AsrResult;
+
+typedef struct geniex_ASR geniex_ASR; /* Opaque ASR handle */
+
+/* ====================  Lifecycle Management  ============================== */
+
+typedef struct {
+    geniex_Path        model_path; /** Path to the model file */
+    geniex_ModelConfig config;     /** Model configuration */
+    geniex_PluginId    plugin_id;  /** Plugin to use for the model */
+    const char*        device_id;  /** Device to use for the model, NULL for the default device */
+} geniex_AsrCreateInput;
+
+/**
+ * @brief Create and initialize an ASR instance from a model file
+ *
+ * @param input[in]: Input parameters for the ASR creation
+ * @param out_handle[out]: Pointer to the ASR handle. Must be freed with geniex_asr_destroy.
+ *
+ * @return geniex_ErrorCode: GENIEX_SUCCESS on success, negative on failure.
+ *
+ * @thread_safety: Not thread-safe
+ */
+GENIEX_API int32_t geniex_asr_create(const geniex_AsrCreateInput* input, geniex_ASR** out_handle);
+
+/**
+ * @brief Destroy ASR instance and free associated resources
+ *
+ * @param handle[in]: The ASR handle to destroy.
+ *
+ * @return geniex_ErrorCode: GENIEX_SUCCESS on success, negative on failure.
+ *
+ * @thread_safety: Not thread-safe
+ */
+GENIEX_API int32_t geniex_asr_destroy(geniex_ASR* handle);
+
+/* ====================  Transcription  ===================================== */
+
+typedef struct {
+    geniex_Path             audio_path; /** Path to the audio file (WAV, MP3 or FLAC) */
+    const char*             language;   /** ISO 639-1 code, or NULL / "auto" to detect */
+    const geniex_AsrConfig* config;     /** Transcription configuration (optional, can be nullptr) */
+} geniex_AsrTranscribeInput;
+
+typedef struct {
+    geniex_AsrResult   result;       /** Transcription result */
+    geniex_ProfileData profile_data; /** Profiling data for the transcription */
+} geniex_AsrTranscribeOutput;
+
+/**
+ * @brief Transcribe an audio file to text
+ *
+ * @param handle[in]: ASR handle
+ * @param input[in]: Input parameters for transcription
+ * @param output[out]: Output data containing the transcription result
+ *
+ * @return geniex_ErrorCode: GENIEX_SUCCESS on success, negative on failure.
+ *
+ * @thread_safety: Not thread-safe
+ */
+GENIEX_API int32_t geniex_asr_transcribe(
+    geniex_ASR* handle, const geniex_AsrTranscribeInput* input, geniex_AsrTranscribeOutput* output);
+
+/* ====================  Language Management  ============================== */
+
+typedef struct {
+    void* reserved; /** Reserved for future use, safe to set as NULL */
+} geniex_AsrListSupportedLanguagesInput;
+
+typedef struct {
+    const char** language_codes; /** Supported ISO 639-1 codes (array: caller must free with geniex_free; entries are
+                                    static) */
+    int32_t language_count;      /** Number of supported languages */
+} geniex_AsrListSupportedLanguagesOutput;
+
+/**
+ * @brief Get the list of languages the ASR model can transcribe
+ *
+ * @param handle[in]: ASR handle
+ * @param input[in]: Input parameters for the language list query
+ * @param output[out]: Output data containing the supported language codes
+ *
+ * @return geniex_ErrorCode: GENIEX_SUCCESS on success, negative on failure.
+ *
+ * @thread_safety: Thread-safe
+ */
+GENIEX_API int32_t geniex_asr_list_supported_languages(const geniex_ASR* handle,
+    const geniex_AsrListSupportedLanguagesInput* input, geniex_AsrListSupportedLanguagesOutput* output);
 
 #ifdef __cplusplus
 } /* extern "C" */

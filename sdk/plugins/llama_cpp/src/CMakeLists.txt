@@ -5,11 +5,11 @@ target_compile_definitions(geniex_llama_cpp PUBLIC GENIEX_SHARED)
 
 target_include_directories(geniex_llama_cpp
     PUBLIC  ${COMMON_INCLUDE}
-    PRIVATE ../include/)
+    PRIVATE ../include/ ../../../../third-party/llama.cpp/vendor)
 
 target_link_libraries(geniex_llama_cpp
     PUBLIC  llama llama-common
-    PRIVATE geniex mtmd)
+    PRIVATE geniex mtmd whisper)
 
 set_target_properties(geniex_llama_cpp PROPERTIES
     OUTPUT_NAME "geniex_plugin"
@@ -27,8 +27,6 @@ endif()
 if(TARGET install-htp-skels)
     add_dependencies(geniex_llama_cpp install-htp-skels)
 endif()
-
-add_dependencies(geniex_llama_cpp whisper)
 
 install(TARGETS geniex_llama_cpp
     LIBRARY DESTINATION lib/llama_cpp

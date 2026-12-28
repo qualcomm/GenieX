@@ -107,6 +107,8 @@ class Registry {
             return plugin->create_llm();
         } else if constexpr (std::is_same_v<M, IVlm>) {
             return plugin->create_vlm();
+        } else if constexpr (std::is_same_v<M, IAsr>) {
+            return plugin->create_asr();
         } else {
             throw std::runtime_error("Unsupported modality type");
         }

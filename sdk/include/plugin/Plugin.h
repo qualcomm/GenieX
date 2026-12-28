@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "IAsr.h"
 #include "ILlm.h"
 #include "IVlm.h"
 #include "geniex.h"
@@ -26,6 +27,7 @@ class Plugin {
     }
     virtual ILlm* create_llm() { return nullptr; }
     virtual IVlm* create_vlm() { return nullptr; }
+    virtual IAsr* create_asr() { return nullptr; }
 
     // Called on every already-cached plugin when Registry dispatches to a
     // plugin with a different id, so the yielding side can release process-
