@@ -56,6 +56,17 @@ async fn end_to_end_pull_via_hf() {
     assert!(paths.model_path.exists(), "model file missing: {paths:?}");
 }
 
+/// whisper.cpp `ggml-tiny.en-q5_1.bin`, ~31 MB.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore]
+async fn end_to_end_pull_whisper_bin() {
+    let repo = "ggerganov/whisper.cpp";
+    let (store, _tmp) = pull_hf(repo, Some("TINY.EN-Q5_1")).await;
+    assert_quant_file(&store, repo, "TINY.EN-Q5_1", "ggml-tiny.en-q5_1.bin");
+    let (_, paths) = store.get_paths(repo).expect("get_paths");
+    assert_eq!(paths.model_type, geniex_model::manifest::ModelType::Asr);
+}
+
 /// ~370 MB.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]

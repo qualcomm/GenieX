@@ -22,6 +22,8 @@ pub enum ModelType {
     Llm,
     #[serde(rename = "vlm")]
     Vlm,
+    #[serde(rename = "asr")]
+    Asr,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
