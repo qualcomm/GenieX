@@ -174,6 +174,29 @@ Generates a raw continuation of `prompt` with no chat template applied — the p
 
 The response `choices[0].text` is the raw completion, ready to insert at the cursor. `stream`, `stop`, `echo` and the sampler knobs (`temperature`, `top_p`, `top_k`, `min_p`, `repetition_penalty`, `seed`) work as on `/v1/chat/completions`; `suffix` is not supported — encode the suffix with the model's FIM tokens inside `prompt` instead.
 
+## **POST /v1/audio/transcriptions**
+
+OpenAI-compatible speech-to-text with an ASR model (see [`geniex infer` — ASR](/en/run/cli/reference#geniex-infer-—-asr)). The request is `multipart/form-data`:
+
+```bash
+curl http://127.0.0.1:18181/v1/audio/transcriptions \
+  -F model=ggerganov/whisper.cpp:base.en-q8_0 \
+  -F file=@jfk.wav \
+  -F response_format=verbose_json
+```
+
+`response_format` is `json` (default, `{"text": ...}`), `text`, or `verbose_json`, which adds `segments` — or `words` with `-F 'timestamp_granularities[]=word'` — with times in seconds. `language` takes an ISO 639-1 code and defaults to auto-detect. GenieX also reads `compute`, `power_mode` and `beam_size`. Streaming, `srt` and `vtt` are not supported. `geniex run <asr-model>` uses this endpoint.
+
+The OpenAI Python SDK works unchanged:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:18181/v1", api_key="none")
+with open("jfk.wav", "rb") as f:
+    print(client.audio.transcriptions.create(model="ggerganov/whisper.cpp:base.en-q8_0", file=f).text)
+```
+
 ## **POST /v1/decisions**
 
 Evaluate ordered `predicate`, `choice`, and `score` questions using a `llama_cpp` LLM or VLM **already imported into the GenieX cache**. This endpoint follows the OpenAI Decisions request and response shape. Supported native `decision.type` identifiers are `openjev`, `lev`, `nimble`, `lfm2-d1`, `lfm2-d1-omni`, and `lfm3-d1`. Native adapters use the named `systemone` template, protocol-specific readout, and GGUF calibration. If `decision.type` is absent but `systemone` exists, OpenJEV is assumed. Ordinary models without `systemone` use a generic labeled-option prompt with their usual chat template and temperature `1.0`. Unknown nonempty native types, and Liquid types missing `systemone`, are rejected rather than falling back.

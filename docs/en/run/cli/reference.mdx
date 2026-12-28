@@ -114,6 +114,31 @@ This is a scenic, panoramic photograph that features a traditional Japanese temp
 
 In an interactive session with an audio-capable model, `/mic` records a clip instead of loading one from disk — `Ctrl-C` stops the recording and transcribes it. This needs **SoX** on your `PATH` (`sudo apt install sox`, or `winget install --id=ChrisBagwell.SoX -e` on Windows); without it GenieX warns `SoX is not installed` at startup. See the [audio input tutorial](/en/tutorials/audio-input) for the full walkthrough.
 
+### **`geniex infer` — ASR**
+
+Transcribe speech with a [whisper.cpp](https://github.com/ggml-org/whisper.cpp) model. Pull one of the `ggml-*.bin` files from `ggerganov/whisper.cpp` by its stem, then pass WAV, MP3 or FLAC files with `-p` (repeatable) or `-i`:
+
+```bash
+geniex pull ggerganov/whisper.cpp:base.en-q8_0
+
+geniex infer ggerganov/whisper.cpp:base.en-q8_0 -p /full/path/to/jfk.wav
+```
+
+```text
+And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+```
+
+Without `-p` / `-i`, an interactive session takes one audio path per line, and `/mic` records a clip and transcribes it.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--language` | auto-detect | Spoken language as an ISO 639-1 code. `.en` models accept only `en`. |
+| `--timestamps` | `none` | `segment` or `word` prints `[start -> end]` lines in seconds. |
+| `--beam-size` | `5` | Beam search width; `1` is greedy. |
+| `--list-languages` | — | Print the model's languages and exit. |
+
+ASR runs on `llama_cpp` only. `--compute npu` (the default) runs the encoder and decoder on the first HTP session and falls back to CPU, with a warning, when there is no NPU; `--compute cpu` forces CPU.
+
 ### **`geniex decide`**
 
 Make a local structured decision with a `llama_cpp` LLM or VLM. Select `predicate`, `choice`, or `score` with `--kind`. Supported native `decision.type` identifiers are `openjev`, `lev`, `nimble`, `lfm2-d1`, `lfm2-d1-omni`, and `lfm3-d1`. Native adapters use the model's named `systemone` template and calibration metadata. If the type is missing but `systemone` exists, OpenJEV is assumed. Ordinary compatible models without a native type or `systemone` use a generic labeled-option prompt with their regular chat template and temperature `1.0`. Unknown nonempty native types are rejected before that fallback; Liquid models missing `systemone` are also rejected.
@@ -179,10 +204,10 @@ Inspect and reconfigure cached models.
 Override the model type recorded in a cached model's manifest. Omit the type to pick it interactively.
 
 ```bash
-geniex model set-type <model-name> [llm|vlm]
+geniex model set-type <model-name> [llm|vlm|asr]
 ```
 
-The type decides which path `geniex infer` takes: `vlm` loads the mmproj projector alongside the weights and accepts image / audio input, while `llm` loads the language weights only. Forcing a multimodal GGUF to `llm` is how you run its text path on a board where weights + projector don't fit in memory.
+The type decides which path `geniex infer` takes: `vlm` loads the mmproj projector alongside the weights and accepts image / audio input, `llm` loads the language weights only, and `asr` loads a whisper.cpp model for transcription. Forcing a multimodal GGUF to `llm` is how you run its text path on a board where weights + projector don't fit in memory.
 
 ```bash
 geniex model set-type google/gemma-4-E2B-it-qat-q4_0-gguf llm

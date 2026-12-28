@@ -67,6 +67,25 @@ Accepts all the same parameters as [`AutoModelForCausalLM.from_pretrained()`](#f
 
 ---
 
+## AutoModelForSpeechSeq2Seq
+
+Factory for speech-to-text models (whisper.cpp `ggml-*.bin` on `llama_cpp`). Returns a [`GenieXASR`](#geniexasr).
+
+```python
+from geniex import AutoModelForSpeechSeq2Seq
+
+asr = AutoModelForSpeechSeq2Seq.from_pretrained("ggerganov/whisper.cpp:base.en-q8_0", device_map="llama_cpp:npu")
+print(asr.transcribe("/path/to/jfk.wav").text)
+```
+
+### `from_pretrained()`
+
+Takes `model_name_or_path`, `precision`, `device_map`, `hf_token` and `progress` as in [`AutoModelForCausalLM.from_pretrained()`](#from_pretrained), plus `n_threads` and `power_mode`. A bare `device_map` alias binds to `llama_cpp`.
+
+**Returns:** [`GenieXASR`](#geniexasr)
+
+---
+
 ## GenieXLLM
 
 Text-only language model instance returned by `AutoModelForCausalLM.from_pretrained()`.
@@ -163,6 +182,27 @@ Same as [`GenieXLLM`](#geniexllm).
 
 ---
 
+## GenieXASR
+
+ASR model instance returned by `AutoModelForSpeechSeq2Seq.from_pretrained()`.
+
+### `transcribe()`
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `audio_path` | `str` | *required* | WAV, MP3 or FLAC file. |
+| `language` | `str \| None` | `None` | ISO 639-1 code; `None` or `"auto"` detects it. |
+| `timestamps` | `str \| None` | `None` | `"none"`, `"segment"` or `"word"`. |
+| `beam_size` | `int` | `0` | `0` keeps the default (5), `1` is greedy. |
+
+**Returns:** [`TranscribeOutput`](#transcribeoutput)
+
+### `supported_languages()` / `close()`
+
+`supported_languages()` returns the model's ISO 639-1 codes (`["en"]` for `.en` models).
+
+---
+
 ## ModelTokenizer
 
 Accessed via `model.tokenizer`. Provides a `transformers`-compatible chat template interface.
@@ -218,6 +258,16 @@ Returned by `model.generate()`.
 | `text` | `str` | The generated text (thinking tags stripped if present). |
 | `thinking` | `str \| None` | The model's reasoning content, or `None`. |
 | `profile` | [`ProfileData`](#profiledata) | Performance metrics. |
+
+### TranscribeOutput
+
+Returned by `GenieXASR.transcribe()`.
+
+| Attribute | Type | Description |
+|---|---|---|
+| `text` | `str` | The full transcript. |
+| `units` | `list[TranscribeUnit]` | Segments or words with `text`, `start` / `end` (seconds) and `confidence`; empty when `timestamps` is `"none"`. |
+| `profile` | [`ProfileData`](#profiledata) | `decode_time` is the transcription time; `generated_tokens` counts text tokens. |
 
 ### ProfileData
 

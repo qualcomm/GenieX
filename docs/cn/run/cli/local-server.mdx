@@ -131,6 +131,29 @@ curl http://127.0.0.1:18181/v1/chat/completions \
 
 响应中的 `choices[0].text` 即原始补全内容，可直接插入光标处。`stream`、`stop`、`echo` 及采样参数（`temperature`、`top_p`、`top_k`、`min_p`、`repetition_penalty`、`seed`）与 `/v1/chat/completions` 行为一致；不支持 `suffix` —— 请改用模型的 FIM 标记把后缀编码进 `prompt`。
 
+## **POST /v1/audio/transcriptions**
+
+使用 ASR 模型的 OpenAI 兼容语音转写（参见 [`geniex infer` — ASR](/cn/run/cli/reference#geniex-infer-—-asr)）。请求为 `multipart/form-data`：
+
+```bash
+curl http://127.0.0.1:18181/v1/audio/transcriptions \
+  -F model=ggerganov/whisper.cpp:base.en-q8_0 \
+  -F file=@jfk.wav \
+  -F response_format=verbose_json
+```
+
+`response_format` 可为 `json`（默认，`{"text": ...}`）、`text` 或 `verbose_json`；后者附带 `segments`，加 `-F 'timestamp_granularities[]=word'` 时改为 `words`，时间单位为秒。`language` 接受 ISO 639-1 代码，默认自动检测。GenieX 另外读取 `compute`、`power_mode` 和 `beam_size`。不支持流式、`srt` 和 `vtt`。`geniex run <asr-model>` 走的就是这个端点。
+
+OpenAI Python SDK 可直接使用：
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:18181/v1", api_key="none")
+with open("jfk.wav", "rb") as f:
+    print(client.audio.transcriptions.create(model="ggerganov/whisper.cpp:base.en-q8_0", file=f).text)
+```
+
 ## **POST /v1/decisions**
 
 使用**已导入 GenieX 缓存**的 `llama_cpp` LLM 或 VLM，按顺序评估 `predicate`、`choice` 和 `score` 问题。此端点采用 OpenAI Decisions 的请求与响应结构。带有 `systemone` 的模型使用对应的 OpenJEV、LEV 或 Nimble 决策路径及模型 temperature；缺少 `decision.type` 时默认按 OpenJEV 处理。没有 `systemone` 时使用常规 chat template 和通用选项 prompt，temperature 回退到 `1.0`。LEV 的 choice 会平均两种选项顺序，predicate 使用九档评分；LLM 和 VLM 均通过原生 logits 评分（LEV 模型本身仅支持文本）。VLM 还可评估内联图像和音频。

@@ -94,6 +94,31 @@ geniex infer ai-hub-models/Qwen2.5-VL-7B-Instruct-GGUF
 Describe this picture </full/path/to/image.png>
 ```
 
+### **`geniex infer` — ASR**
+
+使用 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) 模型做语音转写。按文件名主干从 `ggerganov/whisper.cpp` 拉取某个 `ggml-*.bin`，再用 `-p`（可重复）或 `-i` 传入 WAV、MP3 或 FLAC 文件：
+
+```bash
+geniex pull ggerganov/whisper.cpp:base.en-q8_0
+
+geniex infer ggerganov/whisper.cpp:base.en-q8_0 -p /full/path/to/jfk.wav
+```
+
+```text
+And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+```
+
+不带 `-p` / `-i` 时进入交互模式，每行输入一个音频路径；`/mic` 录音后直接转写。
+
+| 标志 | 默认值 | 含义 |
+|---|---|---|
+| `--language` | 自动检测 | 语音语言，ISO 639-1 代码。`.en` 模型只接受 `en`。 |
+| `--timestamps` | `none` | `segment` 或 `word` 时按秒输出 `[start -> end]` 行。 |
+| `--beam-size` | `5` | beam search 宽度；`1` 为贪心解码。 |
+| `--list-languages` | — | 打印模型支持的语言后退出。 |
+
+ASR 仅支持 `llama_cpp`。`--compute npu`（默认）在第一个 HTP 会话上运行编码器和解码器，没有 NPU 时告警并回退到 CPU；`--compute cpu` 强制使用 CPU。
+
 ### **`geniex decide`**
 
 使用本地缓存的 `llama_cpp` LLM 或 VLM，根据 logits 评估 `predicate`（是/否）、`choice`（候选项）或 `score`（等级）问题。带有 `systemone` 的模型采用 OpenJEV、LEV 或 Nimble 决策路径；其他模型使用通用 prompt 回退。可重复指定 `--image` 和 `--audio`，向兼容的 VLM 传入本地媒体文件。
@@ -125,10 +150,10 @@ geniex decide <vlm-name> --kind choice --image photo.png \
 覆盖缓存模型清单中记录的模型类型。省略类型参数时会进入交互式选择。
 
 ```bash
-geniex model set-type <model-name> [llm|vlm]
+geniex model set-type <model-name> [llm|vlm|asr]
 ```
 
-类型决定 `geniex infer` 走哪条路径：`vlm` 会连同权重一起加载 mmproj 投影器并接受图像 / 音频输入，`llm` 只加载语言权重。把多模态 GGUF 强制设为 `llm`，就是在权重 + 投影器装不进内存的板子上只跑其文本路径的方法。
+类型决定 `geniex infer` 走哪条路径：`vlm` 会连同权重一起加载 mmproj 投影器并接受图像 / 音频输入，`llm` 只加载语言权重，`asr` 加载 whisper.cpp 模型用于转写。把多模态 GGUF 强制设为 `llm`，就是在权重 + 投影器装不进内存的板子上只跑其文本路径的方法。
 
 ```bash
 geniex model set-type google/gemma-4-E2B-it-qat-q4_0-gguf llm
