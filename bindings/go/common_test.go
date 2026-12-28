@@ -107,3 +107,17 @@ func TestOnTokenCallbackDispatch(t *testing.T) {
 		t.Errorf("callback payload: got %q, want %q", seen, "abc")
 	}
 }
+
+func TestAsrTranscribeInputFFI(t *testing.T) {
+	in := (AsrTranscribeInput{AudioPath: "a.wav", Language: "en", Config: &AsrConfig{Timestamps: "word", BeamSize: 1}}).toCPtr()
+	defer freeAsrTranscribeInput(in)
+	if cGoString(in.audio_path) != "a.wav" || cGoString(in.language) != "en" ||
+		cGoString(in.config.timestamps) != "word" || in.config.beam_size != 1 {
+		t.Fatal("ASR transcribe input did not survive C conversion")
+	}
+	bare := (AsrTranscribeInput{AudioPath: "a.wav"}).toCPtr()
+	defer freeAsrTranscribeInput(bare)
+	if bare.language != nil || bare.config != nil {
+		t.Fatal("unset ASR fields must stay NULL")
+	}
+}

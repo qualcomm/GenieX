@@ -9,6 +9,7 @@ message(STATUS "NPU JNI - SDK_INSTALL_DIR: ${SDK_INSTALL_DIR}")
 
 set(JNI_SOURCES
         ${PARENT_DIR}/android_utils.cpp
+        ${PARENT_DIR}/asr_bridge_jni.cpp
         ${PARENT_DIR}/geniex_sdk.cpp
         ${PARENT_DIR}/jniutils.cpp
         ${PARENT_DIR}/jni_cb.cpp

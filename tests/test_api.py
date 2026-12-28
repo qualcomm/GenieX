@@ -61,13 +61,17 @@ def test_set_log_level_accepts_known_levels(geniex_session):
 def test_public_surface_exports():
     expected = {
         'AutoModelForCausalLM',
+        'AutoModelForSpeechSeq2Seq',
         'AutoModelForVision2Seq',
+        'GenieXASR',
         'GenieXError',
         'GenieXLLM',
         'GenieXVLM',
         'GenerateOutput',
         'ProfileData',
         'TextIteratorStreamer',
+        'TranscribeOutput',
+        'TranscribeUnit',
         'init',
         'deinit',
         'set_log_level',

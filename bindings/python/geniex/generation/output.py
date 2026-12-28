@@ -98,3 +98,20 @@ class GenerateOutput:
             thinking = m.group(1).strip()
             text = _THINK_RE.sub('', full_text).strip()
         return cls(text=text, thinking=thinking, profile=profile)
+
+
+@dataclass
+class TranscribeUnit:
+    """One timestamped segment or word; times in seconds."""
+
+    text: str
+    start: float
+    end: float
+    confidence: float
+
+
+@dataclass
+class TranscribeOutput:
+    text: str
+    units: list[TranscribeUnit] = field(default_factory=list)
+    profile: ProfileData = field(default_factory=ProfileData)

@@ -17,6 +17,7 @@ from ._ffi._types import (
     GENIEX_HUB_DOCKER,
     GENIEX_HUB_HUGGINGFACE,
     GENIEX_HUB_LOCALFS,
+    GENIEX_MODEL_TYPE_ASR,
     GENIEX_MODEL_TYPE_LLM,
     GENIEX_MODEL_TYPE_VLM,
     geniex_ChipsetList,
@@ -75,7 +76,7 @@ class ModelPaths:
     model_dir: str
     model_name: str
     runtime: str
-    model_type: str  # "llm" or "vlm"
+    model_type: str  # "llm", "vlm" or "asr"
     mmproj_path: str | None = None
     tokenizer_path: str | None = None
 
@@ -87,7 +88,7 @@ class ModelDetail:
     name: str
     model_name: str
     runtime: str
-    model_type: str  # "llm" or "vlm"
+    model_type: str  # "llm", "vlm" or "asr"
     total_size: int
     precisions: list[str]
 
@@ -105,7 +106,7 @@ class HubModel:
     """One Qualcomm AI Hub model geniex can run (qairt / NPU)."""
 
     name: str  # Pullable name, e.g. "qualcomm/Qwen3-4B".
-    model_type: str  # "llm" or "vlm"
+    model_type: str  # "llm", "vlm" or "asr"
     chipsets: list[str]
 
 
@@ -127,7 +128,7 @@ class ModelQuery:
 
     model_name: str
     runtime: str
-    model_type: str  # "llm" or "vlm"
+    model_type: str  # "llm", "vlm" or "asr"
     candidates: list[PrecisionCandidate]
 
 
@@ -141,6 +142,8 @@ def _type_str(value: int) -> str:
         return 'llm'
     if value == GENIEX_MODEL_TYPE_VLM:
         return 'vlm'
+    if value == GENIEX_MODEL_TYPE_ASR:
+        return 'asr'
     raise ValueError(f'Unknown model type: {value}')
 
 
@@ -231,7 +234,7 @@ def pull(
             starts with ``qualcomm/``, ``qai-hub-models/``, or ``aihub/`` — the
             SDK derives it from the repo. Required only when the stored name
             cannot be mapped (rare).
-        model_type: ``"llm" | "vlm" | None``. ``None`` auto-detects.
+        model_type: ``"llm" | "vlm" | "asr" | None``. ``None`` auto-detects.
         on_progress: Callback ``(files) -> bool``; return ``False`` to cancel.
     """
     _ensure_init()
@@ -246,8 +249,10 @@ def pull(
         model_type_val = GENIEX_MODEL_TYPE_LLM
     elif model_type.lower() == 'vlm':
         model_type_val = GENIEX_MODEL_TYPE_VLM
+    elif model_type.lower() == 'asr':
+        model_type_val = GENIEX_MODEL_TYPE_ASR
     else:
-        raise ValueError(f"Unknown model type: {model_type!r} (expected 'llm', 'vlm', or None)")
+        raise ValueError(f"Unknown model type: {model_type!r} (expected 'llm', 'vlm', 'asr', or None)")
 
     def _trampoline(files_ptr, count, _user_data):
         try:
@@ -436,7 +441,7 @@ def get_type(model_name: str) -> str:
 
 
 def set_type(model_name: str, model_type: str) -> None:
-    """Override the stored model type (``"llm"`` or ``"vlm"``) of a cached model."""
+    """Override the stored model type (``"llm"``, ``"vlm"`` or ``"asr"``) of a cached model."""
     _ensure_init()
     lib = load_library()
     key = model_type.lower()
@@ -444,8 +449,10 @@ def set_type(model_name: str, model_type: str) -> None:
         value = GENIEX_MODEL_TYPE_LLM
     elif key == 'vlm':
         value = GENIEX_MODEL_TYPE_VLM
+    elif key == 'asr':
+        value = GENIEX_MODEL_TYPE_ASR
     else:
-        raise ValueError(f"Unknown model type: {model_type!r} (expected 'llm' or 'vlm')")
+        raise ValueError(f"Unknown model type: {model_type!r} (expected 'llm', 'vlm' or 'asr')")
     _check(lib.geniex_model_set_type(model_name.encode(), value))
 
 

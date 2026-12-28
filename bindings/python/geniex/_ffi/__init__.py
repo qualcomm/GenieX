@@ -15,6 +15,10 @@ from ._api import (
 )
 from ._lib import load_library
 from ._types import (
+    geniex_AsrConfig,
+    geniex_AsrCreateInput,
+    geniex_AsrTranscribeInput,
+    geniex_AsrTranscribeOutput,
     geniex_ChatTemplateGrammar,
     geniex_DecideInput,
     geniex_DecideOption,
@@ -61,6 +65,10 @@ __all__ = [
     'init',
     'load_library',
     'version',
+    'geniex_AsrConfig',
+    'geniex_AsrCreateInput',
+    'geniex_AsrTranscribeInput',
+    'geniex_AsrTranscribeOutput',
     'geniex_ChatTemplateGrammar',
     'geniex_DecideInput',
     'geniex_DecideOption',

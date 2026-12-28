@@ -1,7 +1,7 @@
 # Copyright 2024-2026 Qualcomm Technologies, Inc. and/or its subsidiaries.
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""AutoModelForCausalLM and AutoModelForVision2Seq factory classes."""
+"""AutoModelForCausalLM, AutoModelForVision2Seq and AutoModelForSpeechSeq2Seq factory classes."""
 
 from __future__ import annotations
 
@@ -21,9 +21,9 @@ from ._ffi._api import (
     resolve_device,
     set_llama_cpp_hexagon_config,
 )
-from ._ffi._types import geniex_LlmCreateInput, geniex_ModelConfig, geniex_VlmCreateInput
+from ._ffi._types import geniex_AsrCreateInput, geniex_LlmCreateInput, geniex_ModelConfig, geniex_VlmCreateInput
 from .model_manager import ProgressCallback
-from .modeling import GenieXLLM, GenieXVLM
+from .modeling import GenieXASR, GenieXLLM, GenieXVLM
 
 _logger = logging.getLogger('geniex')
 
@@ -555,3 +555,44 @@ class AutoModelForVision2Seq:
             vit_device_id=vit_device_id,
             meta=meta,
         )
+
+
+class AutoModelForSpeechSeq2Seq:
+    """Factory for speech-to-text models (whisper.cpp ``ggml-*.bin`` on the llama_cpp runtime)."""
+
+    @classmethod
+    def from_pretrained(
+        cls,
+        model_name_or_path: str,
+        *,
+        precision: str | None = None,
+        device_map: str = 'auto',
+        hf_token: str | None = None,
+        progress: ProgressCallback | bool | None = None,
+        **kwargs,
+    ) -> GenieXASR:
+        """Load an ASR model by HF repo id (e.g. ``ggerganov/whisper.cpp:base.en-q8_0``) or local path.
+
+        ``kwargs`` accepts ``n_threads`` and ``power_mode``.
+        """
+        ensure_init()
+        model_path, _mmproj, _tok, paths = _resolve_model_sources(model_name_or_path, precision, hf_token, progress)
+        resolved_name = paths.model_name if paths and paths.model_name else model_name_or_path
+        hint = (paths.runtime if paths else None) or PLUGIN_LLAMA_CPP
+        plugin_id, device_id, ngl = resolve_device_map(_apply_plugin_hint(device_map, hint), resolved_name)
+        config = _build_model_config(plugin_id, 0, -1 if ngl is None else ngl, **kwargs)
+        inp = geniex_AsrCreateInput(model_path=model_path.encode(), config=config)
+        if plugin_id:
+            inp.plugin_id = plugin_id.encode()
+        if device_id:
+            inp.device_id = device_id.encode()
+        handle = c_void_p()
+        _check(load_library().geniex_asr_create(byref(inp), byref(handle)))
+        meta = {
+            'model_name': resolved_name,
+            'backend': plugin_id,
+            'device': device_id,
+            'quant': precision,
+            'model_path': model_path,
+        }
+        return GenieXASR(handle, meta=meta)
