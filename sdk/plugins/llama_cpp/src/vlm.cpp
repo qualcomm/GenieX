@@ -14,6 +14,7 @@
 #include "htp_session.h"
 #include "liquid-decision.h"
 #include "llama.h"
+#include "load_errors.h"
 #include "logging.h"
 #include "mtmd-helper.h"
 #include "mtmd.h"
@@ -47,6 +48,7 @@ int32_t LlamaVlm::create(const geniex_VlmCreateInput* input) {
     if (!input || !input->model_path) {
         return GENIEX_ERROR_COMMON_INVALID_INPUT;
     }
+    LoadErrors load_errors;
 
     const Device              device = classify_device(input->device_id, input->config.n_gpu_layers);
     const geniex_ModelConfig& config = input->config;
@@ -177,6 +179,7 @@ int32_t LlamaVlm::create(const geniex_VlmCreateInput* input) {
 
     this->set_sampler(nullptr);
 
+    load_errors.succeeded();
     return GENIEX_SUCCESS;
 }
 
