@@ -6,8 +6,10 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <utility>
+#include <vector>
 
 #include "geniex-proc/types.h"  // geniex::ChatMessage, geniex::ToolCall
 #include "geniex.h"
@@ -37,6 +39,17 @@ inline void apply_tool_fields(ChatMessage& msg, const geniex_ToolCall* tool_call
     }
     if (tool_call_id) msg.tool_call_id = tool_call_id;
     if (tool_name) msg.name = tool_name;
+}
+
+// Drops the oldest user message and its replies. False when only the latest turn is left.
+inline bool drop_oldest_turn(std::vector<ChatMessage>& messages) {
+    const auto is_user = [](const ChatMessage& m) { return m.role == Role::User; };
+    const auto oldest  = std::find_if(messages.begin(), messages.end(), is_user);
+    if (oldest == messages.end()) return false;
+    const auto next = std::find_if(oldest + 1, messages.end(), is_user);
+    if (next == messages.end()) return false;
+    messages.erase(oldest, next);
+    return true;
 }
 
 }  // namespace geniex::qairt

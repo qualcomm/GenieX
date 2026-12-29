@@ -46,6 +46,7 @@ type ChatCompletionRequest struct {
 	MinP              param.Opt[float64] `json:"min_p"`
 	RepetitionPenalty param.Opt[float64] `json:"repetition_penalty"`
 	GrammarString     string             `json:"grammar_string"`
+	SlidingWindow     bool               `json:"sliding_window"` // qairt only
 
 	SpecType       string  `json:"spec_type"`
 	SpecDraftModel string  `json:"spec_draft_model"`
@@ -205,6 +206,7 @@ func chatGenerationConfig(req ChatCompletionRequest, sampler *geniex_sdk.Sampler
 		SamplerConfig: sampler,
 		ImagePaths:    images,
 		AudioPaths:    audios,
+		SlidingWindow: req.SlidingWindow,
 	}
 }
 

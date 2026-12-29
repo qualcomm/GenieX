@@ -215,6 +215,8 @@ int32_t QairtLlm::apply_chat_template(
     output->formatted_text = portable_strdup(formatted.c_str());
     if (!output->formatted_text) return GENIEX_ERROR_COMMON_MEMORY_ALLOCATION;
     pending_chat_prompt_ = std::move(formatted);
+    pending_messages_    = std::move(messages);
+    pending_options_     = std::move(opts);
 
     return GENIEX_SUCCESS;
 }
@@ -290,10 +292,15 @@ int32_t QairtLlm::generate(const geniex_LlmGenerateInput* input, geniex_LlmGener
     } else {
         // The rendered history includes assistant delimiters and may omit old thinking traces,
         // so it cannot safely be appended to the previous generation's cached token sequence.
-        if (!pending_chat_prompt_.empty() && pending_chat_prompt_ == input->prompt_utf8) {
-            pipeline_->reset();
-        }
+        const bool full_history = !pending_chat_prompt_.empty() && pending_chat_prompt_ == input->prompt_utf8;
+        if (full_history) pipeline_->reset();
         result = pipeline_->generate(input->prompt_utf8, gen_cfg, on_token_fn);
+        // The reset leaves the runtime's sliding window nothing to evict, so drop the oldest turns here.
+        while (full_history && gen_cfg.sliding_window && result.stop_reason == "prompt_too_long" &&
+               qairt::drop_oldest_turn(pending_messages_)) {
+            result = pipeline_->generate(
+                pipeline_->applyChatTemplate(pending_messages_, pending_options_), gen_cfg, on_token_fn);
+        }
     }
     pending_chat_prompt_.clear();
 

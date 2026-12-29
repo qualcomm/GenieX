@@ -282,11 +282,11 @@ func TestChatGenerationConfig(t *testing.T) {
 }
 
 func TestChatGenerationConfigForwardsFields(t *testing.T) {
-	_, req := bindRequest(t, `{"max_completion_tokens":37,"stop":["END"]}`)
+	_, req := bindRequest(t, `{"max_completion_tokens":37,"stop":["END"],"sliding_window":true}`)
 	sampler := &geniex_sdk.SamplerConfig{TopK: 9}
 	images, audios := []string{"image.png"}, []string{"audio.wav"}
 	got := chatGenerationConfig(req, sampler, images, audios)
-	if got.MaxTokens != 37 || got.SamplerConfig != sampler ||
+	if got.MaxTokens != 37 || got.SamplerConfig != sampler || !got.SlidingWindow ||
 		!reflect.DeepEqual(got.ImagePaths, images) || !reflect.DeepEqual(got.AudioPaths, audios) {
 		t.Errorf("config = %+v", got)
 	}

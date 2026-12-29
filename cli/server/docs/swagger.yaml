@@ -831,6 +831,10 @@ components:
         grammar_string:
           type: string
           description: Inline GBNF grammar for constrained generation.
+        sliding_window:
+          type: boolean
+          default: false
+          description: Drop the oldest messages instead of failing when the chat exceeds the context window (qairt only).
         ngl:
           type: integer
           description: Number of GPU/NPU layers to offload (llama_cpp only). Omit to use the server default set via `geniex serve --ngl` / `GENIEX_NGL` (999 out of the box); the server chooses the correct layout per backend.

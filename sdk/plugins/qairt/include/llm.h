@@ -5,6 +5,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "llm/llm_spec_loader.h"  // ParsedSamplerConfig
 #include "pipeline/llm_pipeline.h"
@@ -22,7 +23,9 @@ class QairtLlm : public ILlm {
     std::string default_system_prompt_;
 
     // Full-history chat prompts must start from a fresh cache when generated.
-    std::string pending_chat_prompt_;
+    std::string              pending_chat_prompt_;
+    std::vector<ChatMessage> pending_messages_;
+    ApplyChatTemplateOptions pending_options_;
 
    public:
     virtual ~QairtLlm() override;

@@ -234,6 +234,7 @@ func runCompletions(ctx context.Context, name string, modelType geniex_sdk.Model
 				option.WithResponseInto(&response),
 				option.WithJSONSet("enable_think", enableThink),
 				option.WithJSONSet("grammar_string", grammar),
+				option.WithJSONSet("sliding_window", slidingWindow),
 				option.WithJSONSet("ngl", ngl),
 				option.WithJSONSet("nctx", nctx),
 				option.WithJSONSet("compute", computeUnit),
