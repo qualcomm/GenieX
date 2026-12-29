@@ -50,9 +50,11 @@ Device classify_device(const char* device_id, int n_gpu_layers) {
     return Device::CPU;  // UNKOWN treat as CPU
 }
 
-int resolve_n_threads(int requested, int cap = 0) {
+int resolve_n_threads(int requested, Device device, int cap = 0) {
     if (requested > 0) return requested;
     int n = common_cpu_get_num_math();
+    // ggml's threads spin until the slowest one arrives, so on a full Windows CPU one busy program stalls them all.
+    if (kHostPlatform == Platform::Windows && device == Device::CPU) n = std::max(1, n - std::max(1, n / 8));
     return cap > 0 ? std::min(n, cap) : n;
 }
 
@@ -175,8 +177,8 @@ llama_context_params build_context_params(const geniex_ModelConfig& config, int3
     cpar.n_batch              = config.n_batch > 0 ? config.n_batch : 2048;
     cpar.n_ubatch             = config.n_ubatch > 0 ? config.n_ubatch : ubatch;
     cpar.n_seq_max            = config.n_seq_max > 0 ? config.n_seq_max : 1;
-    cpar.n_threads            = resolve_n_threads(config.n_threads, decode_threads);
-    cpar.n_threads_batch      = resolve_n_threads(config.n_threads_batch);
+    cpar.n_threads            = resolve_n_threads(config.n_threads, device, decode_threads);
+    cpar.n_threads_batch      = resolve_n_threads(config.n_threads_batch, device);
     cpar.flash_attn_type      = static_cast<llama_flash_attn_type>(fa);
     cpar.no_perf              = false;
 
