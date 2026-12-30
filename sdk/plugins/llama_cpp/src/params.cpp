@@ -104,6 +104,8 @@ std::optional<llama_model_params> build_model_params(const geniex_ModelConfig& c
     mpar.load_mode          = use_mmap ? LLAMA_LOAD_MODE_MMAP : LLAMA_LOAD_MODE_NONE;
     mpar.n_gpu_layers       = config.n_gpu_layers;
     mpar.use_extra_bufts    = !config.no_repack;
+    // llama.cpp's auto is off on NPU and GPU, which keeps the whole table (GiBs on Gemma 4 and Qwen4) in RAM.
+    if (kHostPlatform == Platform::Windows && device != Device::CPU) mpar.lazy_mode = LLAMA_LAZY_MODE_ON;
     if (!parse_mode(kLoadModes, config.load_mode, &mpar.load_mode)) {
         GENIEX_LOG_ERROR("unrecognized load_mode: '{}' (none, mmap, mlock, mmap+mlock, dio, auto)", config.load_mode);
         return std::nullopt;
