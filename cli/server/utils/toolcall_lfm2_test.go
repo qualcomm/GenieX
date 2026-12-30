@@ -57,6 +57,11 @@ func TestParseLFM2ToolCalls(t *testing.T) {
 				Arguments: `{"title":"demo","participants":["Alice","Bob"]}`}},
 		},
 		{
+			name: "hyphenated names",
+			resp: `[get-library-docs(library-id="/a/b", n=-1)]`,
+			want: []toolCallFn{{Name: "get-library-docs", Arguments: `{"library-id":"/a/b","n":-1}`}},
+		},
+		{
 			name: "no arguments",
 			resp: `[empty_args()]`,
 			want: []toolCallFn{{Name: "empty_args", Arguments: `{}`}},

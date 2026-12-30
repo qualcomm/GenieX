@@ -194,7 +194,7 @@ func lfm2NameEnd(s string) int {
 	for i < len(s) {
 		c := s[i]
 		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
-			c == '_' || c == '.') {
+			c == '_' || c == '-' || c == '.') {
 			break
 		}
 		i++
