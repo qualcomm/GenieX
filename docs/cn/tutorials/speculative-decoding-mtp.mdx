@@ -81,15 +81,15 @@ draft accept:   153/225 (68.0%)
 
 ## **第三步：在本地服务器上使用**
 
-先启动服务器，再在请求体中带上 MTP 字段——投机解码是**按请求**配置的，因此 `geniex serve` 没有 `--spec-type` 标志。
+先启动服务器。MTP 默认关闭，可以通过两种方式启用：在聊天请求中带上 MTP 字段（如下所示），或在启动服务器时设置 `--spec-type`、`--draft-model` 和 `--draft-tokens`。每个标志对应下方示例中三个字段之一，当 `/v1/chat/completions` 请求省略该字段时作为其默认值。这些标志仅适用于 `llama_cpp` 后端。
 
 ```bash
 geniex serve
 ```
 
-`POST /v1/chat/completions` 以 `spec_*` 字段接受同样的三个设置，其余部分是标准的 OpenAI 兼容请求体：
+`POST /v1/chat/completions` 以 `spec_*` 字段接受同样的三个设置，除 `nctx` 外，其余部分是标准的 OpenAI 兼容请求体：
 
-```json Request body {8-10}
+```json Request body {9-11}
 {
   "model": "google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0",
   "messages": [
@@ -109,7 +109,7 @@ geniex serve
 }
 ```
 
-高亮的三个字段是唯一新增的内容。`spec_type` 用于启用 MTP；`spec_draft_model` 指定第一步中下载的草稿模型；`spec_n_max` 即 `--draft-tokens`。`spec_n_min` 和 `spec_p_min` 也可使用，分别对应 `--draft-min` 和 `--draft-p-min`。
+高亮的三个字段是唯一新增的 MTP 内容。`spec_type` 用于启用 MTP；`spec_draft_model` 指定第一步中下载的草稿模型；`spec_n_max` 即 `--draft-tokens`。`spec_n_min` 和 `spec_p_min` 也可使用，分别对应 `--draft-min` 和 `--draft-p-min`。
 
 可将其直接粘贴到内置的 Swagger UI（`http://127.0.0.1:18181`）中试用——完整 API 参见[本地服务器](/cn/run/cli/local-server)。
 
