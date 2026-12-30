@@ -4,6 +4,7 @@
 package handler
 
 import (
+	"context"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -135,5 +136,21 @@ func TestTokenEventConsumers(t *testing.T) {
 	}
 	if content.String() != "answer" || reasoning.String() != "reason" {
 		t.Errorf("sink content = %q, reasoning = %q", content.String(), reasoning.String())
+	}
+}
+
+func TestStopOnDisconnect(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var got []string
+	onToken := stopOnDisconnect(ctx, func(token string) bool {
+		got = append(got, token)
+		return true
+	})
+	if !onToken("a") {
+		t.Fatal("stopped while the client was connected")
+	}
+	cancel()
+	if onToken("b") || len(got) != 1 {
+		t.Fatalf("kept generating after the disconnect: %v", got)
 	}
 }
