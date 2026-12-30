@@ -33,13 +33,14 @@ const (
 
 type qwen35ToolCall struct {
 	markerFormat
+	types map[string]map[string]string
 }
 
-func newQwen35ToolCall() *qwen35ToolCall {
-	return &qwen35ToolCall{newMarkerFormat("<tool_call>", "</tool_call>")}
+func newQwen35ToolCall(types map[string]map[string]string) *qwen35ToolCall {
+	return &qwen35ToolCall{newMarkerFormat("<tool_call>", "</tool_call>"), types}
 }
 
-func (t *qwen35ToolCall) parse(s string) []toolCallFn { return parseQwen35ToolCalls(s) }
+func (t *qwen35ToolCall) parse(s string) []toolCallFn { return parseQwen35ToolCalls(s, t.types) }
 
 // qwen35BareToolCall is the same call without its opening `<tool_call>`, which
 // Qwen3-Coder sometimes drops while still closing with `</tool_call>`. The region
@@ -47,18 +48,19 @@ func (t *qwen35ToolCall) parse(s string) []toolCallFn { return parseQwen35ToolCa
 // common in prose and code.
 type qwen35BareToolCall struct {
 	markerFormat
+	types map[string]map[string]string
 }
 
-func newQwen35BareToolCall() *qwen35BareToolCall {
-	return &qwen35BareToolCall{newMarkerFormat(qwen35FuncOpen, "</tool_call>")}
+func newQwen35BareToolCall(types map[string]map[string]string) *qwen35BareToolCall {
+	return &qwen35BareToolCall{newMarkerFormat(qwen35FuncOpen, "</tool_call>"), types}
 }
 
-func (t *qwen35BareToolCall) parse(s string) []toolCallFn { return parseQwen35ToolCalls(s) }
+func (t *qwen35BareToolCall) parse(s string) []toolCallFn { return parseQwen35ToolCalls(s, t.types) }
 
 // parseQwen35ToolCalls returns every function tag in s. A tag left open counts only
 // once an argument has closed, so a call the model cut short is still recovered
 // without reading prose that mentions the tag as one.
-func parseQwen35ToolCalls(s string) []toolCallFn {
+func parseQwen35ToolCalls(s string, types map[string]map[string]string) []toolCallFn {
 	var calls []toolCallFn
 	for {
 		i := strings.Index(s, qwen35FuncOpen)
@@ -76,7 +78,7 @@ func parseQwen35ToolCalls(s string) []toolCallFn {
 		} else {
 			closed, s = false, ""
 		}
-		args := parseQwen35Params(body)
+		args := parseQwen35Params(body, types[name])
 		if name == "" || (!closed && args == "{}") {
 			continue
 		}
@@ -86,7 +88,7 @@ func parseQwen35ToolCalls(s string) []toolCallFn {
 
 // parseQwen35Params encodes the parameter tags of one call as a JSON object. A tag
 // that never closes is dropped, so a truncated call keeps the arguments before it.
-func parseQwen35Params(body string) string {
+func parseQwen35Params(body string, types map[string]string) string {
 	var b strings.Builder
 	b.WriteByte('{')
 	for {
@@ -114,20 +116,19 @@ func parseQwen35Params(body string) string {
 		quoted, _ := sonic.MarshalString(key)
 		b.WriteString(quoted)
 		b.WriteByte(':')
-		b.WriteString(parseQwen35Value(val))
+		b.WriteString(parseQwen35Value(val, types[key]))
 	}
 	b.WriteByte('}')
 	return b.String()
 }
 
 // parseQwen35Value encodes one parameter body as JSON. The syntax carries no types:
-// llama.cpp reads them off the tool schema, which the parser here does not have, so
-// a value that is already JSON goes through as it is and anything else becomes a
-// string. A string argument that looks like a number is the case this gets wrong.
+// a parameter the tool schema declares a string stays one. Otherwise a value that is
+// already JSON goes through as it is and anything else becomes a string.
 // The tags stand on their own lines, so one line break on each side is syntax.
-func parseQwen35Value(v string) string {
+func parseQwen35Value(v, kind string) string {
 	v = strings.TrimSuffix(strings.TrimPrefix(v, "\n"), "\n")
-	if trimmed := strings.TrimSpace(v); trimmed != "" && json.Valid([]byte(trimmed)) {
+	if trimmed := strings.TrimSpace(v); kind != "string" && trimmed != "" && json.Valid([]byte(trimmed)) {
 		return trimmed
 	}
 	quoted, _ := sonic.MarshalString(v)

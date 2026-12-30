@@ -97,11 +97,19 @@ func TestParseQwen35ToolCalls(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := parseQwen35ToolCalls(tt.resp); !callsEqual(got, tt.want) {
+			if got := parseQwen35ToolCalls(tt.resp, nil); !callsEqual(got, tt.want) {
 				t.Errorf("parseQwen35ToolCalls() = %+v, want %+v", got, tt.want)
 			}
 		})
 	}
+}
+
+func TestQwen35ToolCallKeepsStringArguments(t *testing.T) {
+	resp := "<tool_call>\n<function=write_file>\n<parameter=content>\n{\"version\": 2}\n</parameter>\n" +
+		"<parameter=mode>\n644\n</parameter>\n</function>\n</tool_call>"
+	types := map[string]map[string]string{"write_file": {"content": "string", "mode": "integer"}}
+	want := []toolCallFn{{Name: "write_file", Arguments: `{"content":"{\"version\": 2}","mode":644}`}}
+	checkToolCallScanner(t, resp, "", want, types)
 }
 
 // The repro of #1525: Qwen3.5 answers in tags inside Qwen3's wrapper, so the two
