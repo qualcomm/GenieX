@@ -184,7 +184,7 @@ func (p *Processor) parseFiles(prompt string) (string, []string, []string, error
 			return "", nil, nil, fmt.Errorf("file not found: %s", realFile)
 		}
 
-		switch path.Ext(realFile) {
+		switch strings.ToLower(path.Ext(realFile)) {
 		case ".mp3", ".wav":
 			audios = append(audios, realFile)
 			slog.Debug("add audio", "file", realFile)
