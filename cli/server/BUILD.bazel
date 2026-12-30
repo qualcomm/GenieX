@@ -4,6 +4,8 @@ load("//scripts:cgo_test.bzl", "go_cgo_test")
 go_library(
     name = "server",
     srcs = [
+        "exit_other.go",
+        "exit_windows.go",
         "route.go",
         "server.go",
     ],
@@ -17,7 +19,12 @@ go_library(
         "//cli/server/middleware",
         "//cli/server/service",
         "@com_github_gin_gonic_gin//:gin",
-    ],
+    ] + select({
+        "@io_bazel_rules_go//go/platform:windows": [
+            "@org_golang_x_sys//windows",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 go_cgo_test(
