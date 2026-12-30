@@ -156,6 +156,25 @@ func TestKeepAliveSessionReset(t *testing.T) {
 	}
 }
 
+func TestCanServe(t *testing.T) {
+	loaded := types.ModelParam{NCtx: 16384, DeviceID: "HTP0"}
+	for _, tc := range []struct {
+		name string
+		want types.ModelParam
+		ok   bool
+	}{
+		{"same", types.ModelParam{NCtx: 16384, DeviceID: "HTP0"}, true},
+		{"smaller context", types.ModelParam{NCtx: 4096, DeviceID: "HTP0"}, true},
+		{"larger context", types.ModelParam{NCtx: 32768, DeviceID: "HTP0"}, false},
+		{"model's own context", types.ModelParam{NCtx: 0, DeviceID: "HTP0"}, false},
+		{"other device", types.ModelParam{NCtx: 4096, DeviceID: "GPUOpenCL"}, false},
+	} {
+		if got := canServe(loaded, tc.want); got != tc.ok {
+			t.Errorf("%s: canServe = %v, want %v", tc.name, got, tc.ok)
+		}
+	}
+}
+
 func TestSweepNeverDestroysMidRequest(t *testing.T) {
 	viper.Set("keepalive", -1) // any idle time counts as expired
 	defer viper.Set("keepalive", nil)

@@ -180,6 +180,15 @@ func (keepAlive *keepAliveService) destroy() {
 	keepAlive.setStatus(nil)
 }
 
+// canServe reports whether a model loaded with loaded can serve want.
+// A larger context is fine, so a changing max_tokens doesn't reload the model.
+func canServe(loaded, want types.ModelParam) bool {
+	if want.NCtx > 0 && loaded.NCtx > want.NCtx {
+		want.NCtx = loaded.NCtx
+	}
+	return reflect.DeepEqual(loaded, want)
+}
+
 // keepAliveGet reuses the cached model when name/params match. llama_cpp LLMs
 // handle prefix reuse in the SDK; other models reset on a new session.
 // Returns whether the model is fresh after a reset or load. Runs under the request GIL.
@@ -194,7 +203,7 @@ func keepAliveGet[T any](name string, param types.ModelParam, session utils.Sess
 
 	modelfile := paths.ModelPath
 
-	if keepAlive.name == name && reflect.DeepEqual(keepAlive.param, param) {
+	if keepAlive.name == name && canServe(keepAlive.param, param) {
 		fresh := !utils.IsContinuation(keepAlive.lastSession, session)
 		if paths.RuntimeID == geniex_sdk.RuntimeLlamaCpp && reflect.TypeFor[T]() == reflect.TypeFor[geniex_sdk.LLM]() {
 			fresh = false
