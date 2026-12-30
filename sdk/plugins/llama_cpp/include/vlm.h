@@ -27,7 +27,14 @@ class LlamaVlm : public IVlm {
     mtmd_context*   ctx_vision = nullptr;
     Threadpools     pools_;
 
-    // mmproj-reported modality support; both false when no mmproj is loaded.
+    // What load_mmproj() needs, kept from create(). mmproj_path is empty when there is no usable mmproj.
+    std::string           mmproj_path;
+    ggml_backend_dev_t    vision_device   = nullptr;
+    ggml_backend_dev_t    fallback_device = nullptr;
+    int32_t               n_threads       = 0;
+    llama_flash_attn_type flash_attn_type = LLAMA_FLASH_ATTN_TYPE_AUTO;
+
+    // mmproj-reported modality support; both false when there is no usable mmproj.
     bool supports_vision = false;
     bool supports_audio  = false;
 
@@ -57,8 +64,10 @@ class LlamaVlm : public IVlm {
     virtual int32_t decide(const geniex_DecideInput*, geniex_DecideOutput*) override;
 
    private:
-    void set_sampler(const geniex_SamplerConfig* cfg);
-    bool vlm_message_to_common_chat_msg(const geniex_VlmChatMessage* input, common_chat_msg* output);
+    // Loads the vision/audio encoder on first use, so text-only sessions don't hold its memory.
+    int32_t load_mmproj();
+    void    set_sampler(const geniex_SamplerConfig* cfg);
+    bool    vlm_message_to_common_chat_msg(const geniex_VlmChatMessage* input, common_chat_msg* output);
 };
 
 }  // namespace geniex
