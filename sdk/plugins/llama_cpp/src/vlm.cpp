@@ -19,6 +19,7 @@
 #include "mtmd.h"
 #include "params.h"
 #include "profiler.h"
+#include "stop_matcher.h"
 
 namespace geniex {
 
@@ -739,8 +740,11 @@ int32_t LlamaVlm::generate(const geniex_VlmGenerateInput* input, geniex_VlmGener
     // Create reusable batch like mtmd-cli.cpp
     common_batch batch(this->ctx);
 
-    std::stringstream full_text;
-    int32_t           generated_token_count = 0;
+    std::stringstream   full_text;
+    std::vector<size_t> token_starts;  // offset of each decoded token in the generated text
+    size_t              decoded_len = 0;
+    common::StopMatcher stop_matcher(cfg);
+    int32_t             generated_token_count = 0;
     while (res == GENIEX_SUCCESS && generated_token_count < cfg.max_tokens) {
         llama_token token = common_sampler_sample(this->sampler, this->ctx, -1);
 
@@ -761,30 +765,34 @@ int32_t LlamaVlm::generate(const geniex_VlmGenerateInput* input, geniex_VlmGener
         token_buffer[n] = '\0';
 
         // Check stop sequences
-        bool stop_matched = false;
-        for (int i = 0; i < cfg.stop_count; ++i) {
-            if (cfg.stop[i] && strcmp(token_buffer, cfg.stop[i]) == 0) {
-                GENIEX_LOG_DEBUG("Stop sequence matched: '{}'", cfg.stop[i]);
-                profiler.set_stop_reason(common::StopReason::GENIEX_STOP_REASON_STOP_SEQUENCE);
-                stop_matched = true;
-                break;
-            }
-        }
-        if (stop_matched) {
-            break;
-        }
-
-        generated_token_count++;
+        std::string text;
+        const bool  stop_matched = stop_matcher.push(token_buffer, text);
+        if (!stop_matched) generated_token_count++;
 
         // Call the callback directly (UTF-8 validation is now handled at bridge level)
-        if (input->on_token) {
-            if (!input->on_token(token_buffer, input->user_data)) {
+        if (!text.empty() && input->on_token) {
+            if (!input->on_token(text.c_str(), input->user_data)) {
                 GENIEX_LOG_WARN("User callback requested stop during token generation");
                 profiler.set_stop_reason(common::StopReason::GENIEX_STOP_REASON_USER);
+                stop_matcher.flush();
                 break;
             }
         }
-        full_text << token_buffer;
+        full_text << text;
+        if (stop_matched) {
+            GENIEX_LOG_DEBUG("Stop sequence matched");
+            profiler.set_stop_reason(common::StopReason::GENIEX_STOP_REASON_STOP_SEQUENCE);
+            // Drop the start of the stop sequence from the KV cache, so it matches the returned text.
+            const auto first  = std::lower_bound(token_starts.begin(), token_starts.end(), full_text.str().size());
+            const int  n_drop = static_cast<int>(token_starts.end() - first);
+            if (n_drop > 0 && llama_memory_seq_rm(llama_get_memory(this->ctx), 0, this->n_past - n_drop, -1)) {
+                this->n_past -= n_drop;
+                kv_tokens -= n_drop;
+            }
+            break;
+        }
+        token_starts.push_back(decoded_len);
+        decoded_len += strlen(token_buffer);
 
         // Decode next token using reusable batch (like mtmd-cli.cpp). 1 means
         // the KV cache is full (truncate); other non-zero values are failures.
@@ -802,6 +810,10 @@ int32_t LlamaVlm::generate(const geniex_VlmGenerateInput* input, geniex_VlmGener
                 break;
         }
     }
+
+    const std::string held = stop_matcher.flush();
+    if (!held.empty() && input->on_token) input->on_token(held.c_str(), input->user_data);
+    full_text << held;
 
     // Set stop reason if not already set
     if (res == GENIEX_ERROR_LLM_TOKENIZATION_CONTEXT_LENGTH) {

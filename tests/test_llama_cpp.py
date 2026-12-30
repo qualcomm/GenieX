@@ -707,6 +707,21 @@ def test_chat_template_content_load_override(llama_cpp_llm_paths, device_map):
 
 @pytest.mark.llm
 @pytest.mark.parametrize('device_map', ['cpu'])
+def test_stop_sequence_spans_tokens(llama_cpp_llm_paths, device_map):
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        _LLM.id,
+        precision=_LLM.precision,
+        device_map=device_map,
+    ) as llm:
+        prompt = _chat_prompt(llm, 'Count from 1 to 10, separated by commas.')
+        out = llm.generate(prompt, max_new_tokens=64, temperature=GREEDY_TEMPERATURE, seed=0, stop=['4, 5'])
+
+    assert out.text == '1, 2, 3, '
+    assert out.profile.stop_reason == 'stop_sequence'
+
+
+@pytest.mark.llm
+@pytest.mark.parametrize('device_map', ['cpu'])
 def test_context_shift_fires_on_decode_overflow(llama_cpp_llm_paths, device_map):
     # n_ctx small enough that prompt (~200 tokens) + max_new_tokens exceeds it,
     # forcing slide_window to rotate during decode. Prompt tokens are anchored
