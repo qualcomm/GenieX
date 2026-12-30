@@ -313,6 +313,7 @@ func loadStopSequences() ([]string, error) {
 			return nil, err
 		}
 		for line := range strings.SplitSeq(string(content), "\n") {
+			line = strings.TrimSuffix(line, "\r") // CRLF files
 			if line != "" {
 				stopSequences = append(stopSequences, line)
 			}

@@ -4,6 +4,9 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	geniex_sdk "github.com/qualcomm/GenieX/bindings/go"
@@ -61,5 +64,18 @@ func TestHmxBatchFlags(t *testing.T) {
 	}
 	if batch != 2048 || ubatch != 1024 {
 		t.Fatalf("batch flags parsed as batch=%d ubatch=%d", batch, ubatch)
+	}
+}
+
+func TestLoadStopSequencesCRLF(t *testing.T) {
+	previous := stopFile
+	t.Cleanup(func() { stopFile = previous })
+	stopFile = filepath.Join(t.TempDir(), "stop.txt")
+	if err := os.WriteFile(stopFile, []byte("END\r\n\r\n###\r\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadStopSequences()
+	if want := []string{"END", "###"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("loadStopSequences() = %q, %v, want %q", got, err, want)
 	}
 }
