@@ -23,7 +23,7 @@
 namespace geniex {
 
 namespace {
-constexpr size_t  kOpenClSmallAllocLimit       = size_t{1} << 30;
+constexpr size_t  kOpenClSmallAllocLimit       = size_t{2} << 30;
 constexpr int32_t kOpenClSmallAllocImageTokens = 1024;
 }  // namespace
 
@@ -143,9 +143,12 @@ int32_t LlamaVlm::create(const geniex_VlmCreateInput* input) {
         mparams.flash_attn_type = cpar.flash_attn_type;
         if (vision_device && std::strncmp(ggml_backend_dev_name(vision_device), "GPUOpenCL", 9) == 0 &&
             ggml_backend_buft_get_max_size(ggml_backend_dev_buffer_type(vision_device)) <= kOpenClSmallAllocLimit) {
-            // The fixed warmup graph needs a multi-GiB attention buffer; mtmd ignores the failed reserve and crashes.
-            mparams.warmup           = false;
-            mparams.image_max_tokens = kOpenClSmallAllocImageTokens;
+            // The warmup graph and large images need a multi-GiB attention buffer, more than these GPUs can allocate.
+            mparams.warmup = false;
+            // Only lower the model's own limit: raising it slows LFM2-VL down and makes Gemma 4 fail.
+            if (mtmd_get_memory_usage(input->mmproj_path, mparams).image_max_tokens > kOpenClSmallAllocImageTokens) {
+                mparams.image_max_tokens = kOpenClSmallAllocImageTokens;
+            }
         }
         // Zack TODO: elegant fix this error:  no member named 'verbosity' in 'mtmd_context_params'
         // mparams.verbosity           = GGML_LOG_LEVEL_ERROR;
