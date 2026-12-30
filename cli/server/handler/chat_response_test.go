@@ -231,3 +231,45 @@ func TestChatResponsesFinalizeParserAtEOF(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteBlockingResponseOmitsUnsetFields(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	call := openai.ChatCompletionMessageFunctionToolCallFunction{Name: "get_weather", Arguments: `{"city":"Beijing"}`}
+	for _, calls := range [][]openai.ChatCompletionMessageFunctionToolCallFunction{nil, {call}} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		var content, reasoning strings.Builder
+		finish := func() []openai.ChatCompletionMessageFunctionToolCallFunction {
+			content.WriteString("hello")
+			return calls
+		}
+		writeBlockingResponse(c, &content, &reasoning, geniex_sdk.ProfileData{StopReason: "eos"}, finish, "test-model")
+		var body map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"moderation", "service_tier", "system_fingerprint"} {
+			if _, ok := body[key]; ok {
+				t.Errorf("response has unset %q: %s", key, w.Body.Bytes())
+			}
+		}
+		message := body["choices"].([]any)[0].(map[string]any)["message"].(map[string]any)
+		for _, key := range []string{"function_call", "audio", "refusal", "annotations", "reasoning_content"} {
+			if _, ok := message[key]; ok {
+				t.Errorf("message has unset %q: %s", key, w.Body.Bytes())
+			}
+		}
+		toolCalls, ok := message["tool_calls"].([]any)
+		if ok != (len(calls) > 0) {
+			t.Errorf("tool_calls present=%v with %d calls: %s", ok, len(calls), w.Body.Bytes())
+		}
+		for _, tc := range toolCalls {
+			if _, ok := tc.(map[string]any)["custom"]; ok {
+				t.Errorf("tool call has unset custom: %s", w.Body.Bytes())
+			}
+		}
+		if body["object"] != "chat.completion" {
+			t.Errorf("object=%v", body["object"])
+		}
+	}
+}
