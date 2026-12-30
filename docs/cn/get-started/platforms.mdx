@@ -48,7 +48,7 @@ GenieX 内置两种运行环境，让你在同一套 SDK 中同时获得**广泛
 | `llama_cpp` | `npu`（固定到 `HTP0`） |
 | `qairt` | `npu` |
 
-如需 llama.cpp 的 HTP + CPU 按张量调度（骁龙上更快的路径），显式传入 `hybrid`。
+要尝试 `llama_cpp` 的加速器层拆分，请显式传入 `--compute hybrid`，并针对你的模型和工作负载与 `npu` 比较性能。
 
 ---
 
@@ -65,7 +65,7 @@ GenieX 内置两种运行环境，让你在同一套 SDK 中同时获得**广泛
 | `npu` *(默认)* | 固定到 Hexagon NPU（`HTP0`）。最佳 NPU 独占路径。 |
 | `gpu` | 通过 OpenCL 使用 Adreno GPU。 |
 | `cpu` | 纯 CPU。强制 `nGpuLayers = 0`。 |
-| `hybrid` | 空 `device_id` + `n_gpu_layers=-1`（全部层）——llama.cpp 的 HTP+CPU 按张量调度。**骁龙上的快速路径。** |
+| `hybrid` | 由 llama.cpp 自动选择设备，默认请求卸载所有层。当两个后端均可用且被选中时，llama.cpp 会将模型层分配到 Adreno GPU 和一个 Hexagon NPU 会话。 |
 
 `geniex pull` 时选择的精度也会决定模型最终落到哪里运行——详见[支持的精度（量化）](/cn/models/supported#支持的精度量化)。
 

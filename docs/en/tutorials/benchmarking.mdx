@@ -153,8 +153,8 @@ Run the same model with `--device cpu`, `--device npu`, and `--device hybrid` to
 
 | Device | Best for |
 |---|---|
-| `hybrid` | Fastest on llama_cpp models — the per-tensor scheduler assigns each op to HTP or CPU based on what each backend handles best. Default recommendation. |
-| `npu` | Pins to a single HTP session, useful when you need deterministic compute-unit layout. Slower prefill than `hybrid` on most models. |
+| `hybrid` | Automatically selects accelerator backends for `llama_cpp`. Model layers can be split between the GPU and NPU when both are selected. |
+| `npu` | Pins `llama_cpp` to one Hexagon NPU session (`HTP0`). |
 | `cpu` | Baseline; useful for comparison and on models that don't benefit from NPU offload. |
 | `gpu` | OpenCL path; use when comparing GPU vs NPU on llama_cpp models. |
 
@@ -197,7 +197,7 @@ Every `[ok  ]` line reports three metrics:
 | `prefill` (tok/s) | How fast the model processed the input (prompt) tokens. Higher is better. |
 | `decode` (tok/s) | Token generation speed — each token in the output adds one step here. This is the number users perceive as "typing speed" in a chat interface. |
 
-`ttft` and `prefill` are dominated by parallelism (batch work on NPU/GPU); `decode` is dominated by memory bandwidth (one token at a time, every weight read once per step). On Snapdragon, `hybrid` closes the gap between the two phases by routing each op to its best backend.
+`ttft` and `prefill` are dominated by parallelism (batch work on NPU/GPU). `decode` is dominated by memory bandwidth (one token at a time, every weight read once per step). Compare `hybrid` and `npu` using the same model and benchmark settings. The faster mode can differ between prefill and decode.
 
 For `--plugin qairt`, `prompt_tokens` and `prefill_tps` are reported over the padded length (`ceil(n / 128) × 128`) because the QAIRT engine pads input ids to 128-token chunks. This is expected — the padded count reflects the work the engine actually performed.
 

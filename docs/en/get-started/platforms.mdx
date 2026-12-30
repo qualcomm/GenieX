@@ -78,7 +78,7 @@ If you don't pass a compute unit:
 | `llama_cpp` | `npu` (pinned to `HTP0`) |
 | `qairt` | `npu` |
 
-For llama.cpp's HTP + CPU per-tensor scheduling (the faster path on Snapdragon), pass `hybrid` explicitly.
+To try accelerator layer splitting with `llama_cpp`, pass `--compute hybrid`. Compare it with `npu` for your model and workload.
 
 ---
 
@@ -95,7 +95,7 @@ The `llama_cpp` runtime executes **any GGUF model** through llama.cpp with Qualc
 | `npu` *(default)* | Pin to Hexagon NPU (`HTP0`). Best NPU-only path. |
 | `gpu` | Adreno GPU via OpenCL. |
 | `cpu` | Pure CPU. Forces `nGpuLayers = 0`. |
-| `hybrid` | Empty `device_id` + `n_gpu_layers=-1` (all layers) — llama.cpp's per-tensor HTP+CPU scheduler. **The fast path on Snapdragon.** |
+| `hybrid` | Uses llama.cpp's automatic device selection and requests offload of all layers by default. When both backends are available and selected, llama.cpp splits layers between the Adreno GPU and a Hexagon NPU session. |
 
 The precision you pick at `geniex pull` time also determines where the model lands — see [Precisions (Quantizations) Supported](/en/models/supported#precisions-quantizations-supported).
 

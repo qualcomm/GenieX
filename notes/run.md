@@ -35,12 +35,12 @@ FFI-sync rule).
 |----------|-------------------------|-------------------------|---------------------------------------------------------------------------------------------|
 | `cpu`    | empty                   | `0`                  | Pure CPU.                                                                                   |
 | `gpu`    | `GPUOpenCL`             | `--ngl` (default -1) | Adreno via OpenCL.                                                                          |
-| `npu`    | `HTP0`                  | `--ngl` (default -1) | Pinned single-session HTP. Deterministic, slower on LLMs — see § NPU compute-unit selection (llama_cpp). |
-| `hybrid` | empty                   | `--ngl` (default -1) | `llama_cpp` per-tensor HTP+CPU scheduler.                                                    |
+| `npu`    | `HTP0`                  | `--ngl` (default -1) | Pins `llama_cpp` to one Hexagon NPU session. |
+| `hybrid` | empty                   | `--ngl` (default -1) | Automatic accelerator selection. `llama_cpp` can split layers across the GPU and NPU. |
 
-`--ngl` defaults to `-1`, which llama.cpp reads as "all layers", so
-gpu / npu / hybrid offload everything unless `--ngl` is set. The value
-passes through the SDK unchanged. qairt ignores `--ngl` (forced to 0).
+`--ngl` defaults to `-1`, so `gpu`, `npu`, and `hybrid` request offload of
+all layers. The value passes through the SDK unchanged for `llama_cpp`.
+`qairt` ignores `--ngl` (forced to 0).
 
 Defaults when the user passes nothing (`--compute ""` / `device_map="auto"`):
 `npu` for both `llama_cpp` and `qairt`. QAIRT exposes only one device,
@@ -102,8 +102,9 @@ The compute unit is driven by two inputs on `geniex_LlmCreateInput`:
 [`sdk/plugins/llama_cpp/src/params.cpp`](../sdk/plugins/llama_cpp/src/params.cpp) (`classify_device`,
 `resolve_devices`) turns those into one of CPU / GPU / NPU and picks per-platform defaults for
 `n_ubatch`, flash-attention, and CPU threading from small tables in the same file. Empty
-`device_id` with layers offloaded (`hybrid`) is classified as NPU. Edit those tables rather than
-special-casing call sites.
+`device_id` with layers offloaded (`hybrid`) selects NPU tuning defaults.
+`apply_device_selection` handles accelerator selection separately and keeps
+at most one Hexagon session in the automatic device list.
 
 ```bash
 geniex infer unsloth/Qwen3-1.7B-GGUF:Q4_0                # npu (default)

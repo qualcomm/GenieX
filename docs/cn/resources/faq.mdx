@@ -37,7 +37,7 @@ import Feedback from "/snippets/page-feedback.mdx";
   </Accordion>
 
   <Accordion title="默认运行环境是哪个？">
-    如果不传计算单元，`llama_cpp` 与 `qairt` 都默认 `npu`。llama_cpp 若想用更快的 HTP + CPU 按张量调度路径，显式传入 `hybrid`。
+    如果不传计算单元，`llama_cpp` 与 `qairt` 都默认使用 `npu`。对于 `llama_cpp`，`--compute hybrid` 可以将模型层分配到 GPU 和 NPU。在同一个模型上比较 `hybrid` 与 `npu`，找出更适合你的工作负载的模式。
   </Accordion>
 
   <Accordion title="应该选哪种精度（量化）？">

@@ -8,9 +8,9 @@ interface InputPluginBase {
     val runtime_id: String?
 
     /**
-     * Compute unit alias to use for this model. `null` / empty selects the
-     * runtime's preferred default — `HYBRID` for `llama_cpp` and `NPU`
-     * for `qairt`. See [ComputeUnitValue] for the available aliases.
+     * Compute unit alias to use for this model. `null` / empty selects
+     * [ComputeUnitValue.NPU] by default or [ComputeUnitValue.CPU] in a CPU-only
+     * build. See [ComputeUnitValue] for the available aliases.
      */
     val compute_unit: String?
 }
@@ -23,12 +23,10 @@ interface InputPluginBase {
  *
  * - [CPU]    — no accelerator, forces `nGpuLayers = 0`.
  * - [GPU]    — Adreno via OpenCL (`llama_cpp`).
- * - [NPU]    — pinned single HTP session (`HTP0`). Deterministic but
- *              slower than [HYBRID] on LLM workloads.
- * - [HYBRID] — `llama_cpp` per-tensor HTP+CPU scheduler. Leaves
- *              `compute_unit` empty and passes `nGpuLayers` through
- *              (-1 = all layers); the fast path on Snapdragon. No-op for
- *              `qairt`, which has only an NPU compute unit.
+ * - [NPU]    — pins `llama_cpp` to one Hexagon NPU session (`HTP0`).
+ * - [HYBRID] — automatically selects accelerators for `llama_cpp` and can
+ *              split layers across the GPU and NPU. Resolves to [NPU] for
+ *              `qairt`.
  */
 enum class ComputeUnitValue(val value: String?) {
     /** Pure CPU inference. */
@@ -40,7 +38,7 @@ enum class ComputeUnitValue(val value: String?) {
     /** Pinned Hexagon NPU session. */
     NPU("npu"),
 
-    /** Per-tensor HTP+CPU hybrid (llama_cpp fast path). */
+    /** Automatic accelerator selection for `llama_cpp`. */
     HYBRID("hybrid")
 }
 
