@@ -106,11 +106,11 @@ static int run_one_cell(options_t* o) {
         dev.ngl = o->ngl_override;
     }
 
-    /* The qairt plugin doesn't consume n_gpu_layers or n_ctx; force both to 0
-     * to match `_build_model_config()` in bindings/python/geniex/auto.py:179. */
+    /* The qairt plugin doesn't consume n_gpu_layers; force it to 0 to match
+     * `_build_model_config()` in bindings/python/geniex/auto.py. n_ctx caps the
+     * context-length variants the qairt plugin loads. */
     if (strcmp(o->plugin, "qairt") == 0) {
-        dev.ngl  = 0;
-        o->n_ctx = 0;
+        dev.ngl = 0;
     }
 
     apply_chipset_defaults(o, &dev);

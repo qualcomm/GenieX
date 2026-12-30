@@ -52,9 +52,9 @@ int32_t QairtLlm::create(const geniex_LlmCreateInput* input) {
         GENIEX_LOG_ERROR("--ngl (n_gpu_layers) is not supported by the qairt plugin");
         return GENIEX_ERROR_COMMON_PARAM_NOT_SUPPORTED;
     }
-    if (input->config.n_ctx != 0) {
-        GENIEX_LOG_ERROR("--nctx (n_ctx) is not supported by the qairt plugin");
-        return GENIEX_ERROR_COMMON_PARAM_NOT_SUPPORTED;
+    if (input->config.n_ctx < 0) {
+        GENIEX_LOG_ERROR("--nctx (n_ctx) must not be negative");
+        return GENIEX_ERROR_COMMON_INVALID_INPUT;
     }
 
     // Parse model_path to get model directory
@@ -80,6 +80,9 @@ int32_t QairtLlm::create(const geniex_LlmCreateInput* input) {
         GENIEX_LOG_ERROR("Failed to resolve QAIRT bundle layout in {}: {}", model_dir.string(), e.what());
         return GENIEX_ERROR_COMMON_FILE_NOT_FOUND;
     }
+    // --nctx caps the context length: only the bundle's graphs up to the smallest
+    // context-length variant that covers it are loaded (0 loads all of them).
+    model_cfg.max_context_length = static_cast<size_t>(input->config.n_ctx);
     qairt::apply_power_mode(input->config.power_mode, model_cfg);
     qairt::runtime::apply_optrace_config(model_cfg);
 
