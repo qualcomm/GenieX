@@ -265,7 +265,7 @@ Control model loading, context, and generation limits.
 | `--sliding-window` | — | `false` | (`qairt` only) Evict the oldest context above a small anchored prefix instead of erroring when the context length is exceeded, letting the conversation continue. |
 | `--power-mode` | string | `burst` | HTP power/clock-management mode, shared by `qairt` and `llama_cpp`: `low_power_saver`, `power_saver`, `high_power_saver`, `low_balanced`, `balanced`, `high_performance`, `sustained_high_performance`, `burst`. |
 | `--load-mode` | string | `mmap` on Linux CPU, `none` elsewhere | (`llama_cpp` only) GGUF load mode: `none`, `mmap`, `mlock`, `mmap+mlock`, `dio`, `auto`. |
-| `--lazy-mode` | string | `auto` | (`llama_cpp` only) Read per-layer embedding rows from disk on demand: `off`, `auto` (tensors over 4 GiB), `on`. Needs an mmap load mode. |
+| `--lazy-mode` | string | `on` on Windows NPU and GPU, `auto` elsewhere | (`llama_cpp` only) Read per-layer embedding rows from disk on demand: `off`, `auto` (tensors over 4 GiB, needs an mmap load mode), `on`. |
 | `--no-repack` | — | `false` | (`llama_cpp` only) Disable CPU weight repacking so repackable weights stay in the mapped file. |
 
 ### Memory-mapped GGUF loading

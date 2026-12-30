@@ -55,7 +55,7 @@ func serve() *cobra.Command {
 	defaultFlags.Int32("draft-min", 0, "Min draft tokens per step, 0 = llama.cpp default (env: GENIEX_DRAFT_MIN)")
 	defaultFlags.Float32("draft-p-min", 0, "Min greedy draft probability, 0 = llama.cpp default (env: GENIEX_DRAFT_P_MIN)")
 	defaultFlags.String("load-mode", "", "GGUF load mode: none, mmap, mlock, mmap+mlock, dio, auto (default: mmap on Linux CPU, none elsewhere), llama_cpp only")
-	defaultFlags.String("lazy-mode", "", "Read per-layer embedding rows from disk on demand: off, auto, on; on/auto need an mmap load mode (default: auto), llama_cpp only")
+	defaultFlags.String("lazy-mode", "", "Read per-layer embedding rows from disk on demand: off, auto, on; auto needs an mmap load mode (default: on for Windows NPU and GPU, auto elsewhere), llama_cpp only")
 	defaultFlags.Bool("no-repack", false, "Disable CPU weight repacking so weights stay in the mapped file, llama_cpp only")
 	defaultFlags.Bool("think", true, "Enable thinking mode when request omits enable_think, use --think=false to disable (env: GENIEX_THINK)")
 

@@ -617,7 +617,7 @@ typedef struct {
     // plugin's per-platform default. Values match llama.cpp's --load-mode,
     // --lazy-mode and --no-repack.
     const char* load_mode;  // "none", "mmap", "mlock", "mmap+mlock", "dio", "auto"
-    const char* lazy_mode;  // "off", "auto", "on" (on/auto need an mmap load mode)
+    const char* lazy_mode;  // "off", "auto", "on" (auto needs an mmap load mode)
     bool        no_repack;  // disable CPU weight repacking (llama.cpp extra buffer types)
 } geniex_ModelConfig;
 
