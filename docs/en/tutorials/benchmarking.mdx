@@ -40,10 +40,19 @@ import Feedback from "/snippets/page-feedback.mdx";
     Expand-Archive bench.zip -DestinationPath bench
     ```
 
+    Point this session at the bundled `.dll` files. Without this, `geniex-bench` either doesn't start (exit code `0xC0000135`) or, if the GenieX CLI is installed, loads and measures the CLI's version instead:
+
+    ```powershell windows
+    $BENCH_DIR = (Resolve-Path .\bench\geniex-bench-windows-arm64-*).Path
+    $env:PATH = "$BENCH_DIR\lib;$env:PATH"
+    $env:GENIEX_PLUGIN_PATH = "$BENCH_DIR\lib"
+    $BENCH = "$BENCH_DIR\bin\geniex-bench.exe"
+    ```
+
     Verify the binary starts:
 
     ```powershell windows
-    .\bench\bin\geniex-bench.exe --help
+    & $BENCH --help
     ```
   </Tab>
   <Tab title="Linux ARM64">
@@ -79,7 +88,7 @@ The minimum required flags are `--plugin`, `--device`, and `-m`. The model argum
 <Tabs>
   <Tab title="Windows ARM64">
     ```powershell windows
-    .\bench\bin\geniex-bench.exe `
+    & $BENCH `
       --plugin llama_cpp --device npu `
       -m bartowski/Qwen_Qwen3-0.6B-GGUF:Q4_0
     ```
@@ -114,7 +123,6 @@ Run the same model with `--device cpu`, `--device npu`, and `--device hybrid` to
 <Tabs>
   <Tab title="Windows ARM64">
     ```powershell windows
-    $BENCH = ".\bench\bin\geniex-bench.exe"
     $MODEL = "bartowski/Qwen_Qwen3-1.7B-GGUF:Q4_0"
 
     & $BENCH --plugin llama_cpp --device cpu    -m $MODEL
