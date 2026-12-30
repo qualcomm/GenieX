@@ -84,6 +84,17 @@ def _tool_fields(msg: dict, keepalive: list) -> dict:
     return fields
 
 
+def _text_content(msg: dict) -> str:
+    """Flatten a message's content to text; a text-only model takes no other parts."""
+    content = msg.get('content')
+    if not isinstance(content, list):
+        return content if isinstance(content, str) else ''
+    for part in content:
+        if part.get('type', 'text') != 'text':
+            raise ValueError(f"content type '{part['type']}' is not supported by a text-only model")
+    return ''.join(part.get('text') or '' for part in content)
+
+
 def _decode_optional_utf8(p) -> str | None:
     return string_at(p).decode('utf-8', errors='replace') if p else None
 
@@ -298,7 +309,7 @@ class GenieXLLM:
             *[
                 geniex_LlmChatMessage(
                     role=msg['role'].encode(),
-                    content=(msg['content'] if isinstance(msg.get('content'), str) else '').encode(),
+                    content=_text_content(msg).encode(),
                     reasoning_content=_enc(msg.get('reasoning_content')),
                     **_tool_fields(msg, keepalive),
                 )

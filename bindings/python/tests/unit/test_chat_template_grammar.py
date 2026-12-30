@@ -21,6 +21,7 @@ from geniex.modeling import (
     GenieXVLM,
     _build_sampler,
     _copy_chat_template_grammar,
+    _text_content,
 )
 from geniex.tokenizer import ModelTokenizer
 
@@ -270,3 +271,11 @@ def test_apply_template_default_still_returns_text_and_frees_grammar(monkeypatch
 
     assert result == 'formatted prompt'
     assert len(library.freed) == 6
+
+
+def test_llm_text_content_joins_parts():
+    assert _text_content({'content': 'ab'}) == 'ab'
+    assert _text_content({'content': [{'type': 'text', 'text': 'a'}, {'type': 'text', 'text': 'b'}]}) == 'ab'
+    assert _text_content({'content': None}) == ''
+    with pytest.raises(ValueError, match="'image'"):
+        _text_content({'content': [{'type': 'image', 'image': '/x.png'}]})
