@@ -23,6 +23,7 @@
 #include "htp_session.h"
 #include "llama.h"
 #include "llm.h"
+#include "load_errors.h"
 #include "logging.h"
 #include "mtmd-helper.h"
 #include "params.h"
@@ -80,6 +81,7 @@ void ggml_to_geniex_log(ggml_log_level l, const char* t, void*) {
     std::string_view s = t ? t : "";
     while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.remove_suffix(1);
     if (s.empty()) return;
+    if (l == GGML_LOG_LEVEL_ERROR) geniex::LoadErrors::add(s);
     GENIEX_LEVEL_LOG(level, "{}", s);
 }
 
