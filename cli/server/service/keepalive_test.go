@@ -209,3 +209,27 @@ func TestStatusLifecycle(t *testing.T) {
 		t.Errorf("setState on empty status must be a no-op")
 	}
 }
+
+func TestStatusClearedWhenDraftModelIsMissing(t *testing.T) {
+	root := t.TempDir()
+	if err := geniex_sdk.ModelInit(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { geniex_sdk.ModelDeinit() })
+	dir := filepath.Join(root, "models", "tests", "m")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := fmt.Sprintf(`{"Name":"tests/m","ModelName":"test","ModelType":"llm","PluginId":%q,"ModelFile":{"Q4_0":{"Name":"model.gguf","Downloaded":true,"Size":0}}}`, geniex_sdk.RuntimeLlamaCpp)
+	if err := os.WriteFile(filepath.Join(dir, "geniex.json"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	param := types.ModelParam{Spec: types.SpecParam{Type: "draft-simple", DraftModel: "tests/missing"}}
+	if _, _, err := keepAliveGet[geniex_sdk.LLM]("tests/m", param, nil); err == nil {
+		t.Fatal("missing draft model was accepted")
+	}
+	if got := Status(); len(got) != 0 {
+		t.Fatalf("status = %+v, want no models", got)
+	}
+}
