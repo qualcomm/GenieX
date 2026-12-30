@@ -1,0 +1,31 @@
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -1852,14 +1852,20 @@
+         // [n_seq_tokens, hc_dim, n_seqs] -> [hc_dim, n_seq_tokens, n_seqs]
+         conv_out = ggml_cont(ctx0, ggml_transpose(ctx0, ggml_reshape_3d(ctx0, y, n_seq_tokens, hc_dim, n_seqs)));
+     } else {
+-        // some backends have no dilated depthwise conv, so they keep the im2col + mul_mat form
+-        ggml_tensor * padded2 = ggml_reshape_3d(ctx0, padded, padded->ne[0], 1, hc_dim * n_seqs);
+-        ggml_tensor * kshape = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, kern, 1);
+-        ggml_tensor * im = ggml_im2col(ctx0, kshape, padded2, 1, 0, 0, 0, dil, 0, false, GGML_TYPE_F32);
+-        ggml_tensor * x = ggml_reshape_4d(ctx0, im, kern, n_seq_tokens, hc_dim, n_seqs);
+-        ggml_tensor * y = ggml_mul_mat(ctx0, w, x);
+-        y = ggml_cont(ctx0, ggml_permute(ctx0, y, 2, 1, 0, 3));
+-        conv_out = ggml_reshape_3d(ctx0, y, hc_dim, n_seq_tokens, n_seqs);
++        // geniex: Hexagon has no dilated depthwise conv, and im2col + mul_mat is hc_dim tiny products there.
++        // One shifted multiply-add per tap is faster. get_rows makes the kernel F32 (Hexagon has no cast from BF16),
++        // and argsort of one element gives its row number, 0.
++        ggml_tensor * row = ggml_argsort(ctx0, ggml_view_1d(ctx0, padded, 1, 0), GGML_SORT_ORDER_ASC);
++        ggml_tensor * w32 = ggml_get_rows(ctx0, ggml_reshape_2d(ctx0, w, kern * hc_dim, 1), row);
++        ggml_tensor * acc = nullptr;
++        for (int64_t k = 0; k < kern; ++k) {
++            ggml_tensor * xk = ggml_view_3d(ctx0, padded, n_seq_tokens, hc_dim, n_seqs, padded->nb[1], padded->nb[2], k * dil * ggml_element_size(padded));
++            ggml_tensor * wk = ggml_view_2d(ctx0, w32, 1, hc_dim, kern * w32->nb[0], k * w32->nb[0]);
++            ggml_tensor * t  = ggml_mul(ctx0, xk, wk);
++            acc = acc ? ggml_add(ctx0, acc, t) : t;
++        }
++        // [n_seq_tokens, hc_dim, n_seqs] -> [hc_dim, n_seq_tokens, n_seqs]
++        conv_out = ggml_cont(ctx0, ggml_transpose(ctx0, acc));
+     }
+ 
+     conv_out = ggml_silu(ctx0, conv_out);

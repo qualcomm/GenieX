@@ -213,7 +213,8 @@ if(GENIEX_PLUGIN_LLAMA_CPP)
             "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-remap-on-mmap-failure.patch"
             "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-no-pipeline-parallel.patch"
             "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-mmap-error-detail.patch"
-            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-foreign-extra.patch")
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-foreign-extra.patch"
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-qwen4-ple-conv-hexagon.patch")
     endif()
     if(GGML_OPENCL)
         list(APPEND _LLAMA_PATCHES
