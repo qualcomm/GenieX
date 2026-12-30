@@ -86,7 +86,7 @@ func (w *braceWalk) feed(s string) int {
 }
 
 // parseToolCallObject decodes one object, nil unless "name" is a string and
-// "arguments" an object or a string.
+// "arguments" an object or a string. Llama 3 names the arguments "parameters".
 func parseToolCallObject(obj string) *toolCallFn {
 	name, err := sonic.GetFromString(obj, "name")
 	if err != nil || name.TypeSafe() != ast.V_STRING {
@@ -94,7 +94,12 @@ func parseToolCallObject(obj string) *toolCallFn {
 	}
 	args, err := sonic.GetFromString(obj, "arguments")
 	if err != nil {
-		return nil
+		if args, err = sonic.GetFromString(obj, "parameters"); err != nil {
+			return nil
+		}
+		if _, err := sonic.GetFromString(obj, "parameters", "properties"); err == nil {
+			return nil // a schema: the tool's definition, not a call
+		}
 	}
 	var raw string
 	switch args.TypeSafe() {
