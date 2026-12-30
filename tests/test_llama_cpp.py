@@ -163,6 +163,103 @@ def test_llm_prefix_cache_fallback(geniex_session, device_map):
             assert reused.profile.prompt_tokens == fresh.profile.prompt_tokens > 1
 
 
+# Gemma's SWA cache keeps only its newest n_swa + n_ubatch positions, 768 here, so a rollback far
+# behind them can't keep the sliding window: the fallback must read the prompt again rather than
+# decode on top of an emptied SWA cache (#1675).
+@pytest.mark.llm
+@pytest.mark.parametrize('device_map', ['cpu'])
+def test_llm_prefix_cache_swa_fallback(geniex_session, device_map):
+    notes = '\n'.join(f'Note {i}: the lighthouse logbook records calm seas and a steady beam.' for i in range(1, 81))
+    edited = notes.replace(
+        'Note 5: the lighthouse logbook records calm seas', 'Note 5: the lighthouse logbook records a storm'
+    )
+    ask = '\nWhich note records a storm? Answer with its number only.'
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        'unsloth/gemma-3-1b-it-GGUF',
+        precision='Q4_0',
+        device_map=device_map,
+        n_ubatch=256,
+    ) as llm:
+        first, second = (_chat_prompt(llm, text + ask) for text in (notes, edited))
+
+        def generate(prompt):
+            return llm.generate(prompt, max_new_tokens=8, temperature=GREEDY_TEMPERATURE, seed=LLM_QUALITY_SEED)
+
+        generate(first)
+        reused = generate(second)
+        llm.reset()
+        fresh = generate(second)
+    assert reused.text == fresh.text
+    assert reused.profile.prompt_tokens == fresh.profile.prompt_tokens > 1
+
+
+@pytest.mark.llm
+@pytest.mark.parametrize('device_map', ['cpu'])
+def test_llm_prefix_cache_swa_fallback_after_shift(geniex_session, device_map, caplog):
+    # A context shift moves the cache's positions back from the prompt's tokens, so the window check has to count
+    # positions. Going back to note 88 leaves the SWA cache only the newest 47 of the 308 positions the window needs,
+    # which counting tokens takes for enough. llama.cpp can shift an SWA cache only when it's as large as the context.
+    def notes(count):
+        lines = [f'Note {i}: the lighthouse logbook records calm seas and a steady beam.' for i in range(1, count + 1)]
+        lines[69] = 'Note 70: the password for the lighthouse is ORCHID.'
+        return '\n'.join(lines) + '\nWhat is the password in these notes? Answer with one word.'
+
+    geniex.set_log_level('warn')
+    with caplog.at_level(logging.WARNING, logger='geniex'):
+        with geniex.AutoModelForCausalLM.from_pretrained(
+            'unsloth/gemma-3-1b-it-GGUF',
+            precision='Q4_0',
+            device_map=device_map,
+            n_ctx=1536,
+            n_batch=1024,
+            n_ubatch=1024,
+        ) as llm:
+
+            def generate(count):
+                prompt = _chat_prompt(llm, notes(count))
+                return llm.generate(prompt, max_new_tokens=8, temperature=GREEDY_TEMPERATURE, seed=LLM_QUALITY_SEED)
+
+            assert generate(144).profile.total_prompt_tokens > 1536, 'no context shift happened'
+            caplog.clear()
+            reused = generate(88)
+            warnings = caplog.text
+            llm.reset()
+            fresh = generate(88)
+    assert reused.text == fresh.text
+    assert reused.profile.prompt_tokens == fresh.profile.prompt_tokens > 1
+    # Not the reset for a prefix the shift dropped, which would pass without the window check.
+    assert 'sliding-window cache' in warnings, warnings
+
+
+@pytest.mark.llm
+@pytest.mark.parametrize('device_map', ['cpu'])
+def test_llm_prefix_cache_after_cancel(geniex_session, device_map):
+    # LFM3 is hybrid with a sliding window, and its cache's lowest position is the recurrent state's, always the last.
+    # That must not pass for a cache short of the window: after a cancelled reply, the next prompt extends the cache.
+    with geniex.AutoModelForCausalLM.from_pretrained(
+        'LiquidAI/LFM3-1.7B-GGUF',
+        precision='Q4_0',
+        device_map=device_map,
+    ) as llm:
+        prompt = _chat_prompt(llm, 'Repeat the word amber 200 times. ' + 'amber ' * 150)
+        streamer = llm.generate(
+            prompt, max_new_tokens=256, temperature=GREEDY_TEMPERATURE, seed=LLM_QUALITY_SEED, stream=True
+        )
+        stream = iter(streamer)
+        next(stream)
+        streamer.cancel()
+        list(stream)
+        assert streamer.output.profile.stop_reason == 'user'
+        resumed = llm.generate(
+            prompt + streamer.output.text + ' Stop.',
+            max_new_tokens=1,
+            temperature=GREEDY_TEMPERATURE,
+            seed=LLM_QUALITY_SEED,
+        )
+    read, total = resumed.profile.prompt_tokens, resumed.profile.total_prompt_tokens
+    assert 0 < read < 16 < total, f'expected to read only the new tokens, got {read} of {total}'
+
+
 def _quality_misses(llm, budget: int) -> list[str]:
     misses = []
     for prompt, expected in LLM_QUALITY_PROMPTS:
