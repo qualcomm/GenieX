@@ -1,0 +1,19 @@
+--- a/ggml/src/ggml-hexagon/ggml-hexagon.cpp
++++ b/ggml/src/ggml-hexagon/ggml-hexagon.cpp
+@@ -2453,6 +2453,16 @@
+ 
+     if (err != AEE_SUCCESS) {
+         GGML_LOG_ERROR("ggml-hex: %s failed to open session : uri %s error 0x%x\n", this->c_name(), session_uri.c_str(), err);
++        if (err == AEE_ECONNREFUSED) {
++            // Nothing answered on the DSP side: the CDSP never booted or was restarted, or a crashed
++            // process still holds its sessions. The skel library and search path are not the cause.
++            GGML_LOG_ERROR("ggml-hex: %s the CDSP refused the connection (AEE_ECONNREFUSED): check that the CDSP is running "
++                           "(Linux: /sys/class/remoteproc/*/state and /dev/fastrpc-cdsp*; Windows: Compute DSP in Device Manager "
++                           "and Qualcomm subsystem events in the System log). After a CDSP crash or a killed process, "
++                           "a reboot may be needed.\n", this->c_name());
++            throw std::runtime_error("ggml-hex: failed to open session: the CDSP refused the connection (AEE_ECONNREFUSED); "
++                                     "is the CDSP running? (see log for details)");
++        }
+         throw std::runtime_error("ggml-hex: failed to open session (see log for details)");
+     }
+ 

@@ -176,6 +176,9 @@ enable_testing()
 #   tensor->extra, off tensors in another backend's buffer. In a hybrid split the
 #   graph passes follow view_src into OpenCL tensors and cut their extra pointer
 #   to 32 bits, so ggml-opencl crashed on it (LFM2-VL-450M). See GenieX #1734.
+# * llama-hexagon-session-refused-hint.patch adds a hint when a session open
+#   fails with AEE_ECONNREFUSED (0x72): the CDSP is offline or still held by a
+#   crashed process, not a skel or search-path problem (#1607).
 # * llama-opencl-adreno-cpy-constreg.patch works around an Adreno OpenCL
 #   compiler crash: kernel_cpy_f32_f32_pack's min(ne00, get_local_size(0))
 #   emits an IMINrr with two constant-class operands, which the driver's
@@ -213,7 +216,8 @@ if(GENIEX_PLUGIN_LLAMA_CPP)
             "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-remap-on-mmap-failure.patch"
             "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-no-pipeline-parallel.patch"
             "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-mmap-error-detail.patch"
-            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-foreign-extra.patch")
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-foreign-extra.patch"
+            "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-hexagon-session-refused-hint.patch")
     endif()
     if(GGML_OPENCL)
         list(APPEND _LLAMA_PATCHES
