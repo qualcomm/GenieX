@@ -828,6 +828,14 @@ components:
           minimum: 0
           maximum: 100
           description: The parameter for repetition penalty. 1.0 means no penalty
+        response_format:
+          type: object
+          description: Response format. Requests for `json_object` or `json_schema` return HTTP 400. Use `grammar_string` for constrained generation.
+          required: [type]
+          properties:
+            type:
+              type: string
+              enum: [text]
         grammar_string:
           type: string
           description: Inline GBNF grammar for constrained generation.

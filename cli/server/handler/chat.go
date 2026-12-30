@@ -115,6 +115,12 @@ func ChatCompletions(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
+	if format := param.ResponseFormat.GetType(); format != nil && (*format == "json_object" || *format == "json_schema") {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "response_format type " + *format + " is not supported. Use grammar_string without response_format for constrained generation.",
+		})
+		return
+	}
 	// max_tokens is the deprecated alias; below reads MaxCompletionTokens only.
 	param.MaxCompletionTokens = openai.Int(param.MaxCompletionTokens.Or(param.MaxTokens.Value))
 
