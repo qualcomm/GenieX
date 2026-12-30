@@ -474,6 +474,7 @@ func inferLLM(ctx context.Context, paths *geniex_sdk.ModelPaths, resolvedPowerMo
 	if systemPrompt != "" {
 		history = append(history, geniex_sdk.LlmChatMessage{Role: geniex_sdk.LlmRoleSystem, Content: systemPrompt})
 	}
+	initialLen := len(history)
 
 	// Check if using token ID input mode
 	var tokenIDs []int32
@@ -524,7 +525,7 @@ func inferLLM(ctx context.Context, paths *geniex_sdk.ModelPaths, resolvedPowerMo
 		Reset: func() error {
 			err := p.Reset()
 			if err == nil {
-				history = nil
+				history = history[:initialLen]
 			}
 			return err
 		},
@@ -686,6 +687,7 @@ func inferVLM(paths *geniex_sdk.ModelPaths, resolvedPowerMode geniex_sdk.PowerMo
 	if systemPrompt != "" {
 		history = append(history, geniex_sdk.VlmChatMessage{Role: geniex_sdk.VlmRoleSystem, Contents: []geniex_sdk.VlmContent{{Type: geniex_sdk.VlmContentTypeText, Text: systemPrompt}}})
 	}
+	initialLen := len(history)
 
 	processor := &common.Processor{
 		ParseFile: true,
@@ -694,7 +696,7 @@ func inferVLM(paths *geniex_sdk.ModelPaths, resolvedPowerMode geniex_sdk.PowerMo
 		Reset: func() error {
 			err := p.Reset()
 			if err == nil {
-				history = nil
+				history = history[:initialLen]
 			}
 			return err
 		},

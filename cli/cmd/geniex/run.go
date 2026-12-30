@@ -63,9 +63,9 @@ func tagStreamError(err error, response *http.Response) error {
 		var body struct {
 			Code *int32 `json:"code"`
 		}
-		// code < 0 means the server error was not an SDKError (SDKErrorCode
-		// returns -1); keep the original stream error in that case.
-		if sonic.Unmarshal(se.Event.Data, &body) == nil && body.Code != nil && *body.Code >= 0 {
+		// -1 means the server error was not an SDKError (see SDKErrorCode);
+		// keep the original stream error in that case.
+		if sonic.Unmarshal(se.Event.Data, &body) == nil && body.Code != nil && *body.Code != -1 {
 			return geniex_sdk.SDKError(*body.Code)
 		}
 	}
@@ -144,32 +144,38 @@ func runCompletions(ctx context.Context, name string, modelType geniex_sdk.Model
 	spin := render.NewSpinner("loading model...")
 	spin.Start()
 	warmUpRequest := openai.ChatCompletionNewParams{
-		Messages: nil,
-		Model:    name,
+		Messages:            nil,
+		Model:               name,
+		MaxCompletionTokens: openai.Int(int64(maxTokens)), // the server grows nctx to fit it
 	}
 	if systemPrompt != "" {
 		warmUpRequest.Messages = append(warmUpRequest.Messages, openai.SystemMessage(systemPrompt))
 	}
-	var response *http.Response
-	_, err = client.Chat.Completions.New(ctx,
-		warmUpRequest,
-		option.WithResponseInto(&response),
-		option.WithJSONSet("ngl", ngl),
-		option.WithJSONSet("nctx", nctx),
-		option.WithJSONSet("compute", computeUnit),
-		option.WithJSONSet("vit_compute", vitComputeUnit),
-		option.WithJSONSet("spec_type", specType),
-		option.WithJSONSet("spec_draft_model", draftModel),
-		option.WithJSONSet("spec_n_max", draftTokens),
-		option.WithJSONSet("spec_n_min", draftMin),
-		option.WithJSONSet("spec_p_min", draftPMin),
-		option.WithJSONSet("power_mode", powerMode),
-		option.WithJSONSet("reasoning_format", "none"),
-	)
+	// Also used to reset, so the load options must match or the server reloads the model.
+	warmUp := func() error {
+		var response *http.Response
+		_, err := client.Chat.Completions.New(ctx,
+			warmUpRequest,
+			option.WithResponseInto(&response),
+			option.WithJSONSet("ngl", ngl),
+			option.WithJSONSet("nctx", nctx),
+			option.WithJSONSet("compute", computeUnit),
+			option.WithJSONSet("vit_compute", vitComputeUnit),
+			option.WithJSONSet("spec_type", specType),
+			option.WithJSONSet("spec_draft_model", draftModel),
+			option.WithJSONSet("spec_n_max", draftTokens),
+			option.WithJSONSet("spec_n_min", draftMin),
+			option.WithJSONSet("spec_p_min", draftPMin),
+			option.WithJSONSet("power_mode", powerMode),
+			option.WithJSONSet("reasoning_format", "none"),
+		)
+		return tagServerError(err, response)
+	}
+	err = warmUp()
 	spin.Stop()
 
 	if err != nil {
-		return tagServerError(err, response)
+		return err
 	}
 
 	// repl
@@ -177,19 +183,15 @@ func runCompletions(ctx context.Context, name string, modelType geniex_sdk.Model
 	if systemPrompt != "" {
 		history = append(history, openai.SystemMessage(systemPrompt))
 	}
+	initialLen := len(history)
 
 	processor := &common.Processor{
 		ParseFile: modelType == geniex_sdk.ModelTypeVLM,
 		Verbose:   verbose,
 		TestMode:  testMode,
 		Reset: func() error {
-			history = nil
-			var response *http.Response
-			_, err := client.Chat.Completions.New(ctx, openai.ChatCompletionNewParams{
-				Messages: nil,
-				Model:    name,
-			}, option.WithResponseInto(&response))
-			return tagServerError(err, response)
+			history = history[:initialLen]
+			return warmUp()
 		},
 		Run: func(prompt string, images, audios []string, onToken func(string) bool) (string, geniex_sdk.ProfileData, error) {
 			if len(images) > 0 || len(audios) > 0 {
