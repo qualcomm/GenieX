@@ -5,6 +5,7 @@ package utils
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"image"
@@ -19,7 +20,8 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
-func SaveURIToTempFile(uri string) (string, error) {
+// SaveURIToTempFile stores uri's content in a temporary file. Cancelling ctx aborts a download.
+func SaveURIToTempFile(ctx context.Context, uri string) (string, error) {
 	u, err := url.Parse(uri)
 	if err != nil {
 		return "", err
@@ -33,7 +35,11 @@ func SaveURIToTempFile(uri string) (string, error) {
 	}
 	switch u.Scheme {
 	case "http", "https":
-		resp, err := http.Get(uri)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, nil)
+		if err != nil {
+			return "", err
+		}
+		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			return "", err
 		}
