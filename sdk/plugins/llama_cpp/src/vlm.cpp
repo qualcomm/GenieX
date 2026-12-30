@@ -130,53 +130,70 @@ int32_t LlamaVlm::create(const geniex_VlmCreateInput* input) {
         return GENIEX_ERROR_COMMON_MODEL_LOAD;
     }
 
-    // Initialize vision context if mmproj_path provided
+    // The encoder itself loads with the first image or audio, see load_mmproj().
     if (input->mmproj_path) {
-        mtmd_context_params mparams = mtmd_context_params_default();
-        mparams.use_gpu             = false;
-        if (vision_device) {
-            mparams.use_gpu = true;
-            mparams.device  = vision_device;
-        }
-        mparams.print_timings   = false;
-        mparams.n_threads       = cpar.n_threads;
-        mparams.flash_attn_type = cpar.flash_attn_type;
-        if (vision_device && std::strncmp(ggml_backend_dev_name(vision_device), "GPUOpenCL", 9) == 0 &&
-            ggml_backend_buft_get_max_size(ggml_backend_dev_buffer_type(vision_device)) <= kOpenClSmallAllocLimit) {
-            // The fixed warmup graph needs a multi-GiB attention buffer; mtmd ignores the failed reserve and crashes.
-            mparams.warmup           = false;
-            mparams.image_max_tokens = kOpenClSmallAllocImageTokens;
-        }
-        // Zack TODO: elegant fix this error:  no member named 'verbosity' in 'mtmd_context_params'
-        // mparams.verbosity           = GGML_LOG_LEVEL_ERROR;
-
-        this->ctx_vision = mtmd_init_from_file(input->mmproj_path, this->model, mparams);
-        // A spare HTP session may be unavailable on some targets (e.g. SM8850 cannot reserve a second virtual
-        // session). Retry on the LM's own device, then on CPU, instead of dropping the encoder.
-        if (!this->ctx_vision && vision_device && !selection->empty() && vision_device != selection->front()) {
-            GENIEX_LOG_WARN("mtmd failed to initialize the vision encoder on {}; retrying on {}",
-                ggml_backend_dev_name(vision_device),
-                ggml_backend_dev_name(selection->front()));
-            mparams.device   = selection->front();
-            this->ctx_vision = mtmd_init_from_file(input->mmproj_path, this->model, mparams);
-        }
-        if (!this->ctx_vision && vision_device) {
-            GENIEX_LOG_WARN("mtmd failed to initialize the vision encoder on HTP; falling back to CPU");
-            mparams.use_gpu  = false;
-            mparams.device   = nullptr;
-            this->ctx_vision = mtmd_init_from_file(input->mmproj_path, this->model, mparams);
-        }
-        if (!this->ctx_vision) {
-            GENIEX_LOG_WARN("failed to load mmproj {}, continuing text-only", input->mmproj_path);
+        const mtmd_caps caps  = mtmd_get_cap_from_file(input->mmproj_path);
+        this->supports_vision = caps.inp_vision;
+        this->supports_audio  = caps.inp_audio;
+        if (!caps.inp_vision && !caps.inp_audio) {
+            GENIEX_LOG_WARN("failed to read mmproj {}, continuing text-only", input->mmproj_path);
         } else {
-            this->supports_vision = mtmd_support_vision(this->ctx_vision);
-            this->supports_audio  = mtmd_support_audio(this->ctx_vision);
-            GENIEX_LOG_INFO("mmproj loaded: vision={}, audio={}", this->supports_vision, this->supports_audio);
+            this->mmproj_path     = input->mmproj_path;
+            this->vision_device   = vision_device;
+            this->fallback_device = selection->empty() ? nullptr : selection->front();
+            this->n_threads       = cpar.n_threads;
+            this->flash_attn_type = cpar.flash_attn_type;
         }
     }
 
     this->set_sampler(nullptr);
 
+    return GENIEX_SUCCESS;
+}
+
+int32_t LlamaVlm::load_mmproj() {
+    if (this->ctx_vision || this->mmproj_path.empty()) return GENIEX_SUCCESS;
+
+    mtmd_context_params mparams = mtmd_context_params_default();
+    mparams.use_gpu             = false;
+    if (this->vision_device) {
+        mparams.use_gpu = true;
+        mparams.device  = this->vision_device;
+    }
+    mparams.print_timings   = false;
+    mparams.n_threads       = this->n_threads;
+    mparams.flash_attn_type = this->flash_attn_type;
+    if (this->vision_device && std::strncmp(ggml_backend_dev_name(this->vision_device), "GPUOpenCL", 9) == 0 &&
+        ggml_backend_buft_get_max_size(ggml_backend_dev_buffer_type(this->vision_device)) <= kOpenClSmallAllocLimit) {
+        // The fixed warmup graph needs a multi-GiB attention buffer; mtmd ignores the failed reserve and crashes.
+        mparams.warmup           = false;
+        mparams.image_max_tokens = kOpenClSmallAllocImageTokens;
+    }
+    // Zack TODO: elegant fix this error:  no member named 'verbosity' in 'mtmd_context_params'
+    // mparams.verbosity           = GGML_LOG_LEVEL_ERROR;
+
+    this->ctx_vision = mtmd_init_from_file(this->mmproj_path.c_str(), this->model, mparams);
+    // A spare HTP session may be unavailable on some targets (e.g. SM8850 cannot reserve a second virtual
+    // session). Retry on the LM's own device, then on CPU, instead of dropping the encoder.
+    if (!this->ctx_vision && this->vision_device && this->fallback_device &&
+        this->vision_device != this->fallback_device) {
+        GENIEX_LOG_WARN("mtmd failed to initialize the vision encoder on {}; retrying on {}",
+            ggml_backend_dev_name(this->vision_device),
+            ggml_backend_dev_name(this->fallback_device));
+        mparams.device   = this->fallback_device;
+        this->ctx_vision = mtmd_init_from_file(this->mmproj_path.c_str(), this->model, mparams);
+    }
+    if (!this->ctx_vision && this->vision_device) {
+        GENIEX_LOG_WARN("mtmd failed to initialize the vision encoder on HTP; falling back to CPU");
+        mparams.use_gpu  = false;
+        mparams.device   = nullptr;
+        this->ctx_vision = mtmd_init_from_file(this->mmproj_path.c_str(), this->model, mparams);
+    }
+    if (!this->ctx_vision) {
+        GENIEX_LOG_ERROR("failed to load mmproj {}", this->mmproj_path);
+        return GENIEX_ERROR_COMMON_MODEL_LOAD;
+    }
+    GENIEX_LOG_INFO("mmproj loaded: vision={}, audio={}", this->supports_vision, this->supports_audio);
     return GENIEX_SUCCESS;
 }
 
@@ -238,9 +255,13 @@ int32_t LlamaVlm::decide(const geniex_DecideInput* input, geniex_DecideOutput* o
     for (size_t pos = 0; (pos = prompt.find(marker, pos)) != std::string::npos; pos += marker.size()) ++markers;
     const size_t media_count = static_cast<size_t>(input->image_count + input->audio_count);
     if (markers != media_count) return GENIEX_ERROR_COMMON_INVALID_INPUT;
-    if (media_count > 0 && !this->ctx_vision) return GENIEX_ERROR_COMMON_PARAM_NOT_SUPPORTED;
+    if (media_count > 0 && this->mmproj_path.empty()) return GENIEX_ERROR_COMMON_PARAM_NOT_SUPPORTED;
     if (input->image_count > 0 && !this->supports_vision) return GENIEX_ERROR_COMMON_PARAM_NOT_SUPPORTED;
     if (input->audio_count > 0 && !this->supports_audio) return GENIEX_ERROR_COMMON_PARAM_NOT_SUPPORTED;
+    if (media_count > 0) {
+        rc = this->load_mmproj();
+        if (rc != GENIEX_SUCCESS) return rc;
+    }
 
     candidate_logits.resize(candidate_tokens.size());
     if (media_count == 0) {
@@ -473,6 +494,12 @@ int32_t LlamaVlm::generate(const geniex_VlmGenerateInput* input, geniex_VlmGener
     // Autoregressive sampling requires persistent sequence state.
     if (!llama_get_memory(this->ctx)) return GENIEX_ERROR_COMMON_PARAM_NOT_SUPPORTED;
 
+    // Before the profiler starts: this is model load time, not ttft.
+    if (input->config && (input->config->image_count > 0 || input->config->audio_count > 0)) {
+        const int32_t rc = this->load_mmproj();
+        if (rc != GENIEX_SUCCESS) return rc;
+    }
+
     common::Profiler profiler;
 
     int32_t res = GENIEX_SUCCESS;
@@ -572,7 +599,7 @@ int32_t LlamaVlm::generate(const geniex_VlmGenerateInput* input, geniex_VlmGener
             "prefix reuse: |A|={}, |G|={}, increment={} bytes", lcp, this->past_gen.size(), new_text_portion.size());
     }
 
-    // Use mtmd path when ctx_vision is available, fallback to direct llama path otherwise
+    // Use mtmd path once ctx_vision is loaded, direct llama path until then
     if (this->ctx_vision) {
         GENIEX_LOG_DEBUG("using multimodal (mtmd) path with ctx_vision");
 
@@ -678,12 +705,12 @@ int32_t LlamaVlm::generate(const geniex_VlmGenerateInput* input, geniex_VlmGener
 
         // Only process if there's new text content
         if (!new_text_portion.empty()) {
-            // Fallback to direct llama path when ctx_vision is not available
-            const llama_vocab* vocab = llama_model_get_vocab(this->model);
+            const llama_vocab* vocab       = llama_model_get_vocab(this->model);
+            const bool         add_special = this->n_past == 0;  // add BOS only on first message
 
             // Get required length
             int32_t needed = llama_tokenize(
-                vocab, new_text_portion.c_str(), (int32_t)new_text_portion.length(), nullptr, 0, true, true);
+                vocab, new_text_portion.c_str(), (int32_t)new_text_portion.length(), nullptr, 0, add_special, true);
             if (needed < 0) needed = -needed;
             if (needed == 0) return GENIEX_ERROR_LLM_TOKENIZATION_FAILED;
 
@@ -691,8 +718,13 @@ int32_t LlamaVlm::generate(const geniex_VlmGenerateInput* input, geniex_VlmGener
             int32_t* prompt_tokens = (int32_t*)calloc(needed, sizeof(int32_t));
             if (!prompt_tokens) return GENIEX_ERROR_COMMON_MEMORY_ALLOCATION;
 
-            int32_t prompt_len = llama_tokenize(
-                vocab, new_text_portion.c_str(), (int32_t)new_text_portion.length(), prompt_tokens, needed, true, true);
+            int32_t prompt_len = llama_tokenize(vocab,
+                new_text_portion.c_str(),
+                (int32_t)new_text_portion.length(),
+                prompt_tokens,
+                needed,
+                add_special,
+                true);
             if (prompt_len < 0) {
                 free(prompt_tokens);
                 return GENIEX_ERROR_LLM_TOKENIZATION_FAILED;
@@ -702,10 +734,13 @@ int32_t LlamaVlm::generate(const geniex_VlmGenerateInput* input, geniex_VlmGener
 
             profiler.update_prompt_tokens(prompt_len);
 
-            llama_batch batch = llama_batch_get_one(prompt_tokens, prompt_len);
-
+            const int32_t n_batch    = llama_n_batch(this->ctx);
+            int32_t       decode_ret = 0;
             profiler.prompt_start();
-            int32_t decode_ret = llama_decode(this->ctx, batch);
+            for (int32_t i = 0; i < prompt_len && decode_ret == 0; i += n_batch) {
+                decode_ret =
+                    llama_decode(this->ctx, llama_batch_get_one(prompt_tokens + i, std::min(n_batch, prompt_len - i)));
+            }
             profiler.prompt_end();
             profiler.decode_start();
             free(prompt_tokens);
