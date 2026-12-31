@@ -65,6 +65,9 @@ var (
 	ErrVlmAudioLoad                 = SDKError(C.GENIEX_ERROR_VLM_AUDIO_LOAD)
 	ErrVlmGenerationFailed          = SDKError(C.GENIEX_ERROR_VLM_GENERATION_FAILED)
 	ErrVlmPrefixReuseFailed         = SDKError(C.GENIEX_ERROR_VLM_PREFIX_REUSE_FAILED)
+	ErrAsrTranscription             = SDKError(C.GENIEX_ERROR_ASR_TRANSCRIPTION)
+	ErrAsrAudioFormat               = SDKError(C.GENIEX_ERROR_ASR_AUDIO_FORMAT)
+	ErrAsrLanguage                  = SDKError(C.GENIEX_ERROR_ASR_LANGUAGE)
 )
 
 // Init must be called before any other SDK function.

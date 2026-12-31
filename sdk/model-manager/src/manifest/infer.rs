@@ -49,10 +49,13 @@ pub fn infer_manifest_from_names(
     let mut onnx_files: Vec<&String> = Vec::new();
     let mut geniex_files: Vec<&String> = Vec::new();
     let mut npy_files: Vec<&String> = Vec::new();
+    let mut whisper_bins: HashMap<String, Vec<&String>> = HashMap::new();
 
     for n in file_names {
         let lname = n.to_lowercase();
-        if is_weight_gguf(&lname) && !hint.non_weights.contains(n) {
+        if is_whisper_bin(&lname) {
+            whisper_bins.entry(whisper_key(n)).or_default().push(n);
+        } else if is_weight_gguf(&lname) && !hint.non_weights.contains(n) {
             let quant = extract_quant(n)
                 .or_else(|| hint.header_quants.get(n).cloned())
                 .unwrap_or_else(|| "DEFAULT".to_string());
@@ -72,10 +75,15 @@ pub fn infer_manifest_from_names(
         }
     }
 
+    let asr = ggufs.is_empty() && !whisper_bins.is_empty();
+    if asr {
+        ggufs = whisper_bins;
+    }
+
     if ggufs.is_empty() && onnx_files.is_empty() && geniex_files.is_empty() {
         return Err(Error::ManifestInferenceFailed(format!(
             "'{name}' has no model files GenieX can load; supported formats \
-             are GGUF (llama.cpp) and QAIRT (Qualcomm AI Hub)"
+             are GGUF (llama.cpp), whisper.cpp ggml-*.bin and QAIRT (Qualcomm AI Hub)"
         )));
     }
 
@@ -151,7 +159,11 @@ pub fn infer_manifest_from_names(
             .map(|n| file_info(n, sizes)),
     );
 
-    let model_type = infer_model_type(&hint, file_names);
+    let model_type = if asr {
+        hint.model_type.clone().unwrap_or(ModelType::Asr)
+    } else {
+        infer_model_type(&hint, file_names)
+    };
 
     let model_name = {
         let repo = name.rsplit('/').next().unwrap_or(name);
@@ -296,6 +308,18 @@ fn is_mmproj_filename(lname: &str) -> bool {
 
 fn is_preferred_mmproj_precision(name: &str) -> bool {
     matches!(extract_quant(name).as_deref(), Some("F16") | Some("FP16"))
+}
+
+/// A whisper.cpp model (`ggml-base.en-q8_0.bin`). Expects a lowercased name.
+pub(crate) fn is_whisper_bin(lname: &str) -> bool {
+    let base = lname.rsplit('/').next().unwrap_or(lname);
+    base.starts_with("ggml-") && base.ends_with(".bin")
+}
+
+/// One whisper.cpp repo holds every size and quant, so the key is the whole stem: `BASE.EN-Q8_0`.
+fn whisper_key(name: &str) -> String {
+    let base = name.rsplit('/').next().unwrap_or(name);
+    base[5..base.len() - 4].to_ascii_uppercase()
 }
 
 /// Not a vision projector or an MTP draft head. Expects a lowercased name.
@@ -623,6 +647,30 @@ mod tests {
         .unwrap();
         assert_eq!(m.model_file["MXFP4"].name, "gpt-oss-20b-mxfp4.gguf");
         assert!(m.extra_files.is_empty(), "{:?}", m.extra_files);
+    }
+
+    #[test]
+    fn whisper_bins_are_asr_variants() {
+        let files = [
+            ("ggml-tiny.bin", 77),
+            ("ggml-base-q8_0.bin", 81),
+            ("ggml-small.en-q5_1.bin", 190),
+            ("ggml-large-v3-encoder.mlmodelc.zip", 1),
+            ("README.md", 1),
+        ];
+        let m = infer_with("ggerganov/whisper.cpp", &files, ManifestHint::default()).unwrap();
+        assert_eq!(m.model_type, ModelType::Asr);
+        assert_eq!(m.plugin_id, "llama_cpp");
+        assert_eq!(quants(&m), ["BASE-Q8_0", "SMALL.EN-Q5_1", "TINY"]);
+
+        let m = infer_with("ggerganov/whisper.cpp", &files, with_quant("BASE-Q8_0")).unwrap();
+        assert_eq!(quants(&m), ["BASE-Q8_0"]);
+        assert_eq!(m.model_file["BASE-Q8_0"].name, "ggml-base-q8_0.bin");
+        assert!(infer_with("ggerganov/whisper.cpp", &files, with_quant("Q8_0")).is_err());
+
+        let m = infer(&[("ggml-junk.bin", 1), ("model-Q4_0.gguf", 9)]);
+        assert_eq!(m.model_type, ModelType::Llm);
+        assert_eq!(quants(&m), ["Q4_0"]);
     }
 
     #[test]

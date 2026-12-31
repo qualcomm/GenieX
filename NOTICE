@@ -103,6 +103,14 @@ This document provides information about third-party libraries used in the Genie
 - **Description**: Inference runtime; native Liquid decision layout and verbalizer logic adapted in `sdk/plugins/llama_cpp/src/liquid-decision.cpp`
 - **License File**: [third-party/llama.cpp/LICENSE](third-party/llama.cpp/LICENSE)
 
+### whisper.cpp
+
+- **License**: MIT License
+- **Copyright**: Copyright (c) 2023-2026 The ggml authors
+- **URL**: https://github.com/ggml-org/whisper.cpp
+- **Description**: Speech-to-text runtime, built against the ggml vendored by llama.cpp
+- **License File**: [third-party/whisper.cpp/LICENSE](third-party/whisper.cpp/LICENSE)
+
 ### ggml
 
 - **License**: MIT License

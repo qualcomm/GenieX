@@ -91,6 +91,14 @@ const char* geniex_get_error_message(const geniex_ErrorCode error_code) {
         case GENIEX_ERROR_VLM_PREFIX_REUSE_FAILED:
             return "VLM prefix reuse failed";
 
+            /* ===== ASR ERRORS (205xxx) ===== */
+        case GENIEX_ERROR_ASR_TRANSCRIPTION:
+            return "ASR transcription failed";
+        case GENIEX_ERROR_ASR_AUDIO_FORMAT:
+            return "Unsupported ASR audio format";
+        case GENIEX_ERROR_ASR_LANGUAGE:
+            return "Unsupported ASR language";
+
         default:
             return "Unknown error code";
     }

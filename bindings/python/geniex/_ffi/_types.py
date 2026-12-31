@@ -416,6 +416,63 @@ class geniex_VlmCapabilities(Structure):
 
 
 # ---------------------------------------------------------------------------
+# ASR structs
+# ---------------------------------------------------------------------------
+
+
+class geniex_AsrConfig(Structure):
+    _fields_ = [
+        ('timestamps', c_char_p),
+        ('beam_size', c_int32),
+    ]
+
+
+class geniex_AsrResult(Structure):
+    _fields_ = [
+        ('transcript', c_void_p),
+        ('unit_texts', POINTER(c_void_p)),
+        ('timestamps', POINTER(c_float)),
+        ('confidence_scores', POINTER(c_float)),
+        ('unit_count', c_int32),
+    ]
+
+
+class geniex_AsrCreateInput(Structure):
+    _fields_ = [
+        ('model_path', c_char_p),
+        ('config', geniex_ModelConfig),
+        ('plugin_id', c_char_p),
+        ('device_id', c_char_p),
+    ]
+
+
+class geniex_AsrTranscribeInput(Structure):
+    _fields_ = [
+        ('audio_path', c_char_p),
+        ('language', c_char_p),
+        ('config', POINTER(geniex_AsrConfig)),
+    ]
+
+
+class geniex_AsrTranscribeOutput(Structure):
+    _fields_ = [
+        ('result', geniex_AsrResult),
+        ('profile_data', geniex_ProfileData),
+    ]
+
+
+class geniex_AsrListSupportedLanguagesInput(Structure):
+    _fields_ = [('reserved', c_void_p)]
+
+
+class geniex_AsrListSupportedLanguagesOutput(Structure):
+    _fields_ = [
+        ('language_codes', POINTER(c_char_p)),
+        ('language_count', c_int32),
+    ]
+
+
+# ---------------------------------------------------------------------------
 # Plugin / device query structs
 # ---------------------------------------------------------------------------
 
@@ -463,6 +520,7 @@ class geniex_ResolveDeviceOutput(Structure):
 # geniex_ModelType enum
 GENIEX_MODEL_TYPE_LLM = 0
 GENIEX_MODEL_TYPE_VLM = 1
+GENIEX_MODEL_TYPE_ASR = 2
 
 # geniex_HubSource enum
 GENIEX_HUB_AUTO = 0

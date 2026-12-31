@@ -10,6 +10,11 @@ from ctypes import CFUNCTYPE, POINTER, byref, c_char_p, c_int32, c_void_p
 
 from ._lib import load_library
 from ._types import (
+    geniex_AsrCreateInput,
+    geniex_AsrListSupportedLanguagesInput,
+    geniex_AsrListSupportedLanguagesOutput,
+    geniex_AsrTranscribeInput,
+    geniex_AsrTranscribeOutput,
     geniex_ChipsetList,
     geniex_DecideInput,
     geniex_DecideOutput,
@@ -283,6 +288,27 @@ def _bind_all() -> None:
     lib.geniex_vlm_get_capabilities.restype = c_int32
     lib.geniex_vlm_decide.argtypes = [c_void_p, POINTER(geniex_DecideInput), POINTER(geniex_DecideOutput)]
     lib.geniex_vlm_decide.restype = c_int32
+
+    # ASR
+    lib.geniex_asr_create.argtypes = [POINTER(geniex_AsrCreateInput), POINTER(c_void_p)]
+    lib.geniex_asr_create.restype = c_int32
+
+    lib.geniex_asr_destroy.argtypes = [c_void_p]
+    lib.geniex_asr_destroy.restype = c_int32
+
+    lib.geniex_asr_transcribe.argtypes = [
+        c_void_p,
+        POINTER(geniex_AsrTranscribeInput),
+        POINTER(geniex_AsrTranscribeOutput),
+    ]
+    lib.geniex_asr_transcribe.restype = c_int32
+
+    lib.geniex_asr_list_supported_languages.argtypes = [
+        c_void_p,
+        POINTER(geniex_AsrListSupportedLanguagesInput),
+        POINTER(geniex_AsrListSupportedLanguagesOutput),
+    ]
+    lib.geniex_asr_list_supported_languages.restype = c_int32
 
     # Model manager
     lib.geniex_model_init.argtypes = [c_char_p]

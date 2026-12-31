@@ -11,13 +11,13 @@ For FP16 HMX, W8A8 HMX, and FWHT setup before plugin registration, see the
 ┌─────────────────────────────────────────────────────────┐
 │ Layer 4: Public API (Kotlin)                          │
 │ ModelWrapper.kt - Coroutine-based high-level API      │
-│ (LlmWrapper, VlmWrapper)                              │
+│ (LlmWrapper, VlmWrapper, AsrWrapper)                  │
 └────────────────┬────────────────────────────────────────┘
                  │ calls
 ┌────────────────▼────────────────────────────────────────┐
 │ Layer 3: JNI Interface (Kotlin)                        │
 │ Model.kt - Declares external native methods           │
-│ (Llm, Vlm)                                            │
+│ (Llm, Vlm, Asr)                                       │
 └────────────────┬────────────────────────────────────────┘
                  │ JNI boundary
 ┌────────────────▼────────────────────────────────────────┐
@@ -35,7 +35,7 @@ For FP16 HMX, W8A8 HMX, and FWHT setup before plugin registration, see the
 
 ## Component Structure
 
-Each AI capability (LLM, VLM) follows this pattern:
+Each AI capability (LLM, VLM, ASR) follows this pattern:
 
 ### **LLM (Large Language Model) Example:**
 
@@ -82,6 +82,7 @@ Each AI capability (LLM, VLM) follows this pattern:
 | Component           | Wrapper       | JNI Interface | JNI Bridge         | Core API  |
 | ------------------- | ------------- | ------------- | ------------------ | --------- |
 | **Vision-Language** | VlmWrapper.kt | Vlm.kt        | vlm_bridge_jni.cpp | ml*vlm*\* |
+| **Speech-to-Text**  | AsrWrapper.kt | Asr.kt        | asr_bridge_jni.cpp | geniex_asr_\* |
 
 ## Build System
 
@@ -118,6 +119,7 @@ bindings/android/
 │   │   ├── cpp/                      # Layer 2: JNI Bridge (C++)
 │   │   │   ├── llm_bridge_jni.cpp
 │   │   │   ├── vlm_bridge_jni.cpp
+│   │   │   ├── asr_bridge_jni.cpp
 │   │   │   ├── geniex_sdk.cpp          # SDK initialization & plugin registration
 │   │   │   ├── jniutils.cpp/.h       # JNI type conversion utilities
 │   │   │   ├── jni_cb.cpp/.h         # Callback handling for streaming
@@ -126,9 +128,11 @@ bindings/android/
 │   │   └── java/com/geniex/sdk/
 │   │       ├── jni/                  # Layer 3: JNI Interface (Kotlin)
 │   │       │   ├── Llm.kt
-│   │       │   └── Vlm.kt
+│   │       │   ├── Vlm.kt
+│   │       │   └── Asr.kt
 │   │       ├── LlmWrapper.kt         # Layer 4: Public API
 │   │       ├── VlmWrapper.kt
+│   │       ├── AsrWrapper.kt
 │   │       ├── GenieXSdk.kt            # SDK entry point
 │   │       └── bean/                 # Data classes
 │   └── build.gradle.kts              # Build configuration

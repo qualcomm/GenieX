@@ -16,6 +16,7 @@
 #include <vector>
 #endif
 
+#include "asr.h"
 #include "build-info.h"
 #include "build_config.h"
 #include "common.h"
@@ -27,6 +28,7 @@
 #include "mtmd-helper.h"
 #include "params.h"
 #include "vlm.h"
+#include "whisper.h"
 
 namespace {
 
@@ -94,6 +96,7 @@ class LlamaPlugin : public Plugin {
         apply_hexagon_config();
         llama_log_set(ggml_to_geniex_log, nullptr);
         mtmd_helper_log_set(ggml_to_geniex_log, nullptr);
+        whisper_log_set(ggml_to_geniex_log, nullptr);
 
         // Expose a spare HTP device (HTP1) so the mmproj can run apart from the LM's HTP0
         // (see params.cpp resolve_vision_device); sharing HTP0 aborts on E4B / Qwen3-ASR input.
@@ -210,6 +213,8 @@ class LlamaPlugin : public Plugin {
     ILlm* create_llm() override { return new geniex::LlamaLlm; }
 
     IVlm* create_vlm() override { return new geniex::LlamaVlm; }
+
+    IAsr* create_asr() override { return new geniex::LlamaAsr; }
 
     void on_foreign_plugin_load() override { htp::release_sessions_if_idle(); }
 };

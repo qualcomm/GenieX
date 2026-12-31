@@ -145,6 +145,7 @@ pub extern "C" fn geniex_model_pull(input: *const GenieXModelPullInput) -> i32 {
         let model_type = match inp.model_type {
             0 => Some(ModelType::Llm),
             1 => Some(ModelType::Vlm),
+            2 => Some(ModelType::Asr),
             _ => None,
         };
         let req = PullRequest {

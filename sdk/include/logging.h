@@ -351,6 +351,33 @@ struct fmt::formatter<geniex_VlmCreateInput> {
     }
 };
 
+// // ASR formatters
+template <>
+struct fmt::formatter<geniex_AsrCreateInput> {
+    constexpr auto parse(fmt::format_parse_context& ctx) { return ctx.begin(); }
+    auto           format(const geniex_AsrCreateInput& p, fmt::format_context& ctx) const {
+        return fmt::format_to(ctx.out(),
+            "AsrCreateInput(model_path: {}, config: {}, plugin_id: {}, device_id: {})",
+            lp(p.model_path),
+            lp(p.config),
+            lp(p.plugin_id),
+            lp(p.device_id));
+    }
+};
+
+template <>
+struct fmt::formatter<geniex_AsrTranscribeInput> {
+    constexpr auto parse(fmt::format_parse_context& ctx) { return ctx.begin(); }
+    auto           format(const geniex_AsrTranscribeInput& p, fmt::format_context& ctx) const {
+        return fmt::format_to(ctx.out(),
+            "AsrTranscribeInput(audio_path: {}, language: {}, timestamps: {}, beam_size: {})",
+            lp(p.audio_path),
+            lp(p.language),
+            lp(p.config ? p.config->timestamps : nullptr),
+            p.config ? p.config->beam_size : 0);
+    }
+};
+
 template <>
 struct fmt::formatter<geniex_VlmApplyChatTemplateInput> {
     constexpr auto parse(fmt::format_parse_context& ctx) { return ctx.begin(); }

@@ -59,6 +59,12 @@ var (
 	lazyMode       string
 	noRepack       bool
 
+	// asr config
+	asrLanguage   string
+	asrTimestamps string
+	asrBeamSize   int32
+	listLanguages bool
+
 	// sampler config
 	temperature       float32
 	topP              float32
@@ -113,7 +119,7 @@ var (
 		llmFlags.StringVarP(&stopFile, "stop-file", "", "", "file containing stop sequences (llama_cpp only)")
 		llmFlags.BoolVarP(&enableThink, "think", "", true, "enable thinking mode (use --think=false to disable)")
 		llmFlags.StringVarP(&systemPrompt, "system-prompt", "s", "", "system prompt to set model behavior")
-		llmFlags.StringVarP(&input, "input", "i", "", "prompt txt file")
+		llmFlags.StringVarP(&input, "input", "i", "", "prompt txt file (audio file for ASR models)")
 		llmFlags.StringArrayVarP(&prompt, "prompt", "p", nil, "pass prompt")
 		llmFlags.StringVarP(&tokenFile, "token-file", "t", "", "path to token file (space-separated token IDs) (llama_cpp only)")
 		llmFlags.StringVarP(&embdFile, "embd-file", "", "", "path to a raw flat float32 embedding file, row-major [n_rows, embd-dim] (llama_cpp, or qairt bundles with an input_embeds first shard)")
@@ -132,8 +138,17 @@ var (
 		vlmFlags.StringArrayVarP(&prompt, "prompt", "p", nil, "pass prompt")
 		return vlmFlags
 	}()
+	asrFlags = func() *pflag.FlagSet {
+		asrFlags := pflag.NewFlagSet("ASR Specific", pflag.ExitOnError)
+		asrFlags.SortFlags = false
+		asrFlags.StringVar(&asrLanguage, "language", "", "spoken language as an ISO 639-1 code (default: auto-detect)")
+		asrFlags.StringVar(&asrTimestamps, "timestamps", "none", "timestamp granularity: none, segment, word")
+		asrFlags.Int32Var(&asrBeamSize, "beam-size", 0, "beam search width; 1 = greedy, 0 = runtime default")
+		asrFlags.BoolVar(&listLanguages, "list-languages", false, "print the languages the model supports and exit")
+		return asrFlags
+	}()
 	flagGroups = []*pflag.FlagSet{
-		samplerFlags, modelLoadFlags, llmFlags, vlmFlags,
+		samplerFlags, modelLoadFlags, llmFlags, vlmFlags, asrFlags,
 	}
 )
 
@@ -201,6 +216,8 @@ func infer() *cobra.Command {
 			err = inferLLM(cmd.Context(), paths, resolvedPowerMode)
 		case geniex_sdk.ModelTypeVLM:
 			err = inferVLM(paths, resolvedPowerMode)
+		case geniex_sdk.ModelTypeASR:
+			err = inferASR(paths, resolvedPowerMode)
 		default:
 			geniex_sdk.DeInit()
 			return fmt.Errorf("unsupported model type: %s", paths.ModelType)
@@ -767,27 +784,113 @@ func inferVLM(paths *geniex_sdk.ModelPaths, resolvedPowerMode geniex_sdk.PowerMo
 		repl := common.Repl{}
 		repl.Reset = processor.Reset
 		if caps.SupportsAudio {
-			repl.Record = func() (*string, error) {
-				t := strconv.Itoa(int(time.Now().Unix()))
-				outputFile := filepath.Join(os.TempDir(), "geniex-cli", t+".wav")
-				rec, err := record.NewRecorder(outputFile)
-				if err != nil {
-					return nil, err
-				}
-
-				fmt.Println(render.GetTheme().Info.Sprint("Recording is going on, press Ctrl-C to stop"))
-
-				err = rec.Run()
-				if err != nil {
-					return nil, err
-				}
-				outfile := rec.GetOutputFile()
-				return &outfile, nil
-			}
+			repl.Record = recordWav
 		}
 		defer repl.Close()
 		processor.GetPrompt = repl.GetPrompt
 	}
 
 	return processor.Process()
+}
+
+func recordWav() (*string, error) {
+	t := strconv.Itoa(int(time.Now().Unix()))
+	outputFile := filepath.Join(os.TempDir(), "geniex-cli", t+".wav")
+	rec, err := record.NewRecorder(outputFile)
+	if err != nil {
+		return nil, err
+	}
+
+	fmt.Println(render.GetTheme().Info.Sprint("Recording is going on, press Ctrl-C to stop"))
+
+	err = rec.Run()
+	if err != nil {
+		return nil, err
+	}
+	outfile := rec.GetOutputFile()
+	return &outfile, nil
+}
+
+func inferASR(paths *geniex_sdk.ModelPaths, resolvedPowerMode geniex_sdk.PowerMode) error {
+	deviceID, nglResolved, _, err := resolveModelParams(paths.RuntimeID, paths.ModelName)
+	if err != nil {
+		return err
+	}
+
+	spin := render.NewSpinner("loading model...")
+	spin.Start()
+	p, err := geniex_sdk.NewASR(geniex_sdk.AsrCreateInput{
+		ModelPath: paths.ModelPath,
+		RuntimeID: paths.RuntimeID,
+		DeviceID:  deviceID,
+		Config:    geniex_sdk.ModelConfig{NGpuLayers: nglResolved, PowerMode: resolvedPowerMode},
+	})
+	spin.Stop()
+	if err != nil {
+		return err
+	}
+	defer p.Destroy()
+
+	if listLanguages {
+		langs, err := p.ListSupportedLanguages()
+		if err != nil {
+			return err
+		}
+		fmt.Println(strings.Join(langs, " "))
+		return nil
+	}
+
+	processor := &common.Processor{
+		Verbose:  verbose,
+		TestMode: testMode,
+		Run: func(line string, _, _ []string, onToken func(string) bool) (string, geniex_sdk.ProfileData, error) {
+			audio := strings.Trim(strings.TrimSpace(line), `"'`)
+			if audio == "" {
+				return "", geniex_sdk.ProfileData{}, common.ErrNoAudio
+			}
+			res, err := p.Transcribe(geniex_sdk.AsrTranscribeInput{
+				AudioPath: audio,
+				Language:  asrLanguage,
+				Config:    &geniex_sdk.AsrConfig{Timestamps: asrTimestamps, BeamSize: asrBeamSize},
+			})
+			if err != nil {
+				return "", geniex_sdk.ProfileData{}, err
+			}
+			if len(res.Units) == 0 {
+				onToken(res.Transcript)
+			}
+			for _, u := range res.Units {
+				onToken(fmt.Sprintf("[%7.2f -> %7.2f] %s\n", u.Start, u.End, strings.TrimSpace(u.Text)))
+			}
+			return res.Transcript, res.ProfileData, nil
+		},
+	}
+
+	getPrompt, closeRepl := audioPrompter()
+	defer closeRepl()
+	processor.GetPrompt = getPrompt
+	return processor.Process()
+}
+
+// audioPrompter yields the -i / -p audio paths in order, or opens a REPL whose
+// /mic recording is transcribed right away.
+func audioPrompter() (func() (string, error), func()) {
+	audios := append([]string(nil), prompt...)
+	if input != "" {
+		audios = append([]string{input}, audios...)
+	}
+	if len(audios) == 0 {
+		repl := &common.Repl{Record: recordWav, RecordImmediate: true}
+		return repl.GetPrompt, repl.Close
+	}
+	return func() (string, error) {
+		if len(audios) == 0 {
+			return "", io.EOF
+		}
+		a := audios[0]
+		audios = audios[1:]
+		fmt.Print(render.GetTheme().Prompt.Sprintf("> "))
+		fmt.Println(render.GetTheme().Normal.Sprint(a))
+		return a, nil
+	}, func() {}
 }

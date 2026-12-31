@@ -26,6 +26,12 @@ add_subdirectory(
     ${CMAKE_BINARY_DIR}/third-party/llama.cpp
     EXCLUDE_FROM_ALL)
 
+# whisper.cpp reuses the ggml target defined by llama.cpp above instead of its vendored copy
+add_subdirectory(
+    ../../../third-party/whisper.cpp
+    ${CMAKE_BINARY_DIR}/third-party/whisper.cpp
+    EXCLUDE_FROM_ALL)
+
 # patch for hexagon signing after disable install
 #
 # Runs after add_subdirectory so the upstream htp-vNN ExternalProject targets
@@ -94,7 +100,7 @@ add_subdirectory(./src)
 
 # setup install
 
-set(LLAMA_LIBS llama-common mtmd llama ggml ggml-base ggml-cpu ggml-vulkan ggml-opencl ggml-hexagon)
+set(LLAMA_LIBS llama-common mtmd llama ggml ggml-base ggml-cpu ggml-vulkan ggml-opencl ggml-hexagon whisper)
 foreach(dep IN LISTS LLAMA_LIBS)
     if(TARGET ${dep})
         # disable version numbers in so file names

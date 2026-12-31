@@ -16,24 +16,28 @@ from ._ffi._api import (
     version,
 )
 from ._version import __version__
-from .auto import AutoModelForCausalLM, AutoModelForVision2Seq, resolve_device_map
+from .auto import AutoModelForCausalLM, AutoModelForSpeechSeq2Seq, AutoModelForVision2Seq, resolve_device_map
 from .chat_template import ChatTemplateGrammar, ChatTemplateOutput, GrammarTrigger
-from .generation import GenerateOutput, ProfileData, TextIteratorStreamer
-from .modeling import GenieXLLM, GenieXVLM
+from .generation import GenerateOutput, ProfileData, TextIteratorStreamer, TranscribeOutput, TranscribeUnit
+from .modeling import GenieXASR, GenieXLLM, GenieXVLM
 
 __all__ = [
     '__version__',
     'AutoModelForCausalLM',
+    'AutoModelForSpeechSeq2Seq',
     'ChatTemplateGrammar',
     'ChatTemplateOutput',
     'GrammarTrigger',
     'AutoModelForVision2Seq',
+    'GenieXASR',
     'GenieXError',
     'GenieXLLM',
     'GenieXVLM',
     'GenerateOutput',
     'ProfileData',
     'TextIteratorStreamer',
+    'TranscribeOutput',
+    'TranscribeUnit',
     'init',
     'deinit',
     'set_log_level',

@@ -78,7 +78,7 @@ func pull() *cobra.Command {
 	pullCmd.Flags().SortFlags = false
 	pullCmd.Flags().StringVarP(&modelHub, "model-hub", "", "", "specify model hub to use: aihub|hf|modelscope|docker|localfs")
 	pullCmd.Flags().StringVarP(&localPath, "local-path", "", "", "[localfs] path to local directory or aihub zip file")
-	pullCmd.Flags().StringVarP(&modelType, "model-type", "", "", "specify model type to use: [llm|vlm]")
+	pullCmd.Flags().StringVarP(&modelType, "model-type", "", "", "specify model type to use: [llm|vlm|asr]")
 
 	pullCmd.RunE = func(cmd *cobra.Command, args []string) error {
 		name, quant := geniex_sdk.SplitNamePrecision(args[0])
@@ -382,12 +382,13 @@ func listHubCmd() *cobra.Command {
 var modelTypeNames = []string{
 	geniex_sdk.ModelTypeLLM.String(),
 	geniex_sdk.ModelTypeVLM.String(),
+	geniex_sdk.ModelTypeASR.String(),
 }
 
 // setTypeCmd builds the `geniex model set-type` subcommand.
 func setTypeCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:       "set-type <model-name> [llm|vlm]",
+		Use:       "set-type <model-name> [llm|vlm|asr]",
 		Short:     "Override the model type for a cached model",
 		Long:      "Update the model type stored in a cached model's manifest.\n\nOmit the type argument to choose interactively.",
 		Args:      cobra.RangeArgs(1, 2),
@@ -547,7 +548,7 @@ func pullModel(ctx context.Context, name, quant string) error {
 	} else {
 		fmt.Println(render.GetTheme().Warning.Sprintf(
 			"⚠  Could not detect model type; run:\n"+
-				"     geniex model set-type %s <llm|vlm>", name))
+				"     geniex model set-type %s <llm|vlm|asr>", name))
 	}
 
 	fmt.Println(render.GetTheme().Success.Sprint("✔  Download success"))

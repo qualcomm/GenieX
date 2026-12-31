@@ -15,12 +15,14 @@ use crate::ffi::types::*;
 pub enum GenieXModelType {
     Llm = 0,
     Vlm = 1,
+    Asr = 2,
 }
 
 pub(crate) fn to_ffi_type(t: ModelType) -> GenieXModelType {
     match t {
         ModelType::Llm => GenieXModelType::Llm,
         ModelType::Vlm => GenieXModelType::Vlm,
+        ModelType::Asr => GenieXModelType::Asr,
     }
 }
 
@@ -175,6 +177,7 @@ pub extern "C" fn geniex_model_set_type(
         let t = match model_type {
             GenieXModelType::Llm => ModelType::Llm,
             GenieXModelType::Vlm => ModelType::Vlm,
+            GenieXModelType::Asr => ModelType::Asr,
         };
         get_store()?.set_model_type(name, t).or_report()?;
         Ok(GENIEX_SUCCESS)

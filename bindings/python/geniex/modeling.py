@@ -9,6 +9,10 @@ from ctypes import POINTER, byref, c_char_p, c_float, c_int32, c_void_p, cast, c
 from ._ffi._api import GENIEX_ERROR_LLM_TOKENIZATION_CONTEXT_LENGTH, _check, _str_list_to_c, load_library
 from ._ffi._types import (
     GENIEX_SAMPLER_FIELDS,
+    geniex_AsrConfig,
+    geniex_AsrListSupportedLanguagesOutput,
+    geniex_AsrTranscribeInput,
+    geniex_AsrTranscribeOutput,
     geniex_ChatTemplateGrammar,
     geniex_GenerationConfig,
     geniex_GrammarTrigger,
@@ -36,7 +40,7 @@ from ._ffi._types import (
     geniex_VlmGenerateOutput,
 )
 from .chat_template import ChatTemplateGrammar, ChatTemplateOutput, GrammarTrigger
-from .generation.output import GenerateOutput, ProfileData
+from .generation.output import GenerateOutput, ProfileData, TranscribeOutput, TranscribeUnit
 from .generation.streamer import TextIteratorStreamer
 from .tokenizer import ModelTokenizer
 
@@ -810,6 +814,97 @@ class GenieXVLM:
             self._handle = None  # type: ignore[assignment]
 
     def __enter__(self) -> 'GenieXVLM':
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+def _free_asr_result(lib, r) -> None:
+    if r.unit_texts:
+        for i in range(r.unit_count):
+            if r.unit_texts[i]:
+                lib.geniex_free(r.unit_texts[i])
+        lib.geniex_free(cast(r.unit_texts, c_void_p))
+    for p in (r.transcript, cast(r.timestamps, c_void_p), cast(r.confidence_scores, c_void_p)):
+        if p:
+            lib.geniex_free(p)
+
+
+class GenieXASR:
+    """ASR handle returned by :meth:`AutoModelForSpeechSeq2Seq.from_pretrained`."""
+
+    def __init__(self, handle: c_void_p, meta: dict | None = None) -> None:
+        self._handle = handle
+        self._meta = meta
+
+    def __repr__(self) -> str:
+        if not self._meta:
+            return 'GenieXASR()'
+        fields = ', '.join(f"{k}='{self._meta[k]}'" for k in ('model_name', 'backend', 'device') if self._meta.get(k))
+        return f'GenieXASR({fields})'
+
+    def transcribe(
+        self,
+        audio_path: str,
+        *,
+        language: str | None = None,
+        timestamps: str | None = None,
+        beam_size: int = 0,
+    ) -> TranscribeOutput:
+        """Transcribe a WAV, MP3 or FLAC file.
+
+        ``language`` is an ISO 639-1 code; ``None`` or ``"auto"`` detects it.
+        ``timestamps`` is ``"none"`` (default), ``"segment"`` or ``"word"``.
+        ``beam_size`` 0 keeps the plugin default, 1 is greedy.
+        """
+        lib = load_library()
+        cfg = geniex_AsrConfig(timestamps=_enc(timestamps), beam_size=beam_size)
+        inp = geniex_AsrTranscribeInput(
+            audio_path=audio_path.encode(),
+            language=_enc(language),
+            config=pointer(cfg),
+        )
+        out = geniex_AsrTranscribeOutput()
+        rc = lib.geniex_asr_transcribe(self._handle, byref(inp), byref(out))
+        try:
+            _check(rc)
+            r = out.result
+            stamps = r.timestamps
+            scores = r.confidence_scores
+            units = [
+                TranscribeUnit(_decode_utf8(r.unit_texts[i]), stamps[2 * i], stamps[2 * i + 1], scores[i])
+                for i in range(r.unit_count if r.unit_texts else 0)
+            ]
+            profile = _apply_meta(ProfileData.from_c(out.profile_data), self._meta)
+            return TranscribeOutput(_decode_utf8(r.transcript), units, profile)
+        finally:
+            _free_asr_result(lib, out.result)
+
+    def supported_languages(self) -> list[str]:
+        lib = load_library()
+        out = geniex_AsrListSupportedLanguagesOutput()
+        _check(lib.geniex_asr_list_supported_languages(self._handle, None, byref(out)))
+        try:
+            return [out.language_codes[i].decode() for i in range(out.language_count)]
+        finally:
+            if out.language_codes:
+                lib.geniex_free(cast(out.language_codes, c_void_p))
+
+    def close(self) -> None:
+        """Release the C handle. Idempotent."""
+        if self._handle:
+            lib = load_library()
+            lib.geniex_asr_destroy(self._handle)
+            self._handle = None  # type: ignore[assignment]
+
+    def __enter__(self) -> 'GenieXASR':
         return self
 
     def __exit__(self, *_) -> None:

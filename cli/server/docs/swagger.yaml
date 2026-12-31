@@ -102,6 +102,88 @@ paths:
         "422":
           description: Invalid request or unsupported input modality
 
+  /v1/audio/transcriptions:
+    post:
+      summary: Transcribes audio into text
+      description: |
+        OpenAI-compatible speech-to-text with an ASR model (whisper.cpp
+        `ggml-*.bin` on llama_cpp). Accepts WAV, MP3 or FLAC. Streaming is not
+        supported. A request without `file` loads the model and returns null.
+      operationId: PostV1AudioTranscriptions
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [model]
+              properties:
+                model:
+                  type: string
+                file:
+                  type: string
+                  format: binary
+                language:
+                  type: string
+                  description: ISO 639-1 code; omitted to auto-detect
+                response_format:
+                  type: string
+                  enum: [json, text, verbose_json]
+                  default: json
+                timestamp_granularities[]:
+                  type: array
+                  items:
+                    type: string
+                    enum: [segment, word]
+                  description: verbose_json only; segment by default
+                beam_size:
+                  type: integer
+                  description: GenieX extension; 1 = greedy, 0 = runtime default
+                compute:
+                  type: string
+                  description: GenieX extension; compute unit alias or device list
+                power_mode:
+                  type: string
+                  description: GenieX extension; HTP power mode
+      responses:
+        "200":
+          description: Transcript; verbose_json adds segments or words with times in seconds
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  text:
+                    type: string
+                  task:
+                    type: string
+                  language:
+                    type: string
+                  duration:
+                    type: number
+                  segments:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        start: { type: number }
+                        end: { type: number }
+                        text: { type: string }
+                  words:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        word: { type: string }
+                        start: { type: number }
+                        end: { type: number }
+            text/plain:
+              schema:
+                type: string
+        "400":
+          description: Not an ASR model, unsupported audio or language, or bad form field
+
   /status:
     get:
       summary: Reports server liveness and the state of loaded models

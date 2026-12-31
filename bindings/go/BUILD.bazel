@@ -15,6 +15,7 @@ alias(
 go_library(
     name = "geniex_sdk_go",
     srcs = [
+        "asr.go",
         "common.go",
         "crash_handler.c",
         "device.go",

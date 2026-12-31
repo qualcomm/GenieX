@@ -81,6 +81,7 @@ GENIEX_API const char* geniex_model_last_error_message(void);
 typedef enum {
     GENIEX_MODEL_TYPE_LLM = 0,
     GENIEX_MODEL_TYPE_VLM = 1,
+    GENIEX_MODEL_TYPE_ASR = 2,
 } geniex_ModelType;
 
 /* ============================================================
@@ -319,7 +320,7 @@ typedef struct {
      * Optional model-type override written into the manifest as the pull
      * publishes it, so a caller that already knows the type doesn't need a
      * separate geniex_model_set_type() round-trip. Use -1 to auto-detect
-     * (the default); 0 = LLM, 1 = VLM (matching geniex_ModelType).
+     * (the default); 0 = LLM, 1 = VLM, 2 = ASR (matching geniex_ModelType).
      */
     int32_t model_type;
 } geniex_ModelPullInput;

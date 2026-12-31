@@ -202,8 +202,32 @@ enable_testing()
 #   is below the 64x4 work-group they launch. Adreno 830 (compiler E031.47.18.47)
 #   caps the tiled GEMM at 192, so a multi-row Q6_K lm_head returned -54 from
 #   clEnqueueNDRangeKernel; SM8750 phones abort the same way in GPU warmup.
+# * whisper-hexagon-kv-view-2d.patch writes and reads the KV caches through 2D
+#   views with the source shape (ggml-org/whisper.cpp#4266). ggml-hexagon cannot
+#   convert and reshape in one CPY, so without it whisper aborts at init on HTP.
+function(geniex_apply_patches _dir)
+    foreach(_patch ${ARGN})
+        if(EXISTS "${_patch}")
+            execute_process(
+                COMMAND ${GIT_EXECUTABLE} -C "${_dir}" apply --reverse --check "${_patch}"
+                RESULT_VARIABLE _reverse_check_rc
+                OUTPUT_QUIET ERROR_QUIET)
+            if(NOT _reverse_check_rc EQUAL 0)
+                message(STATUS "Applying patch: ${_patch}")
+                execute_process(
+                    COMMAND ${GIT_EXECUTABLE} -C "${_dir}" apply "${_patch}"
+                    RESULT_VARIABLE _apply_rc)
+                if(NOT _apply_rc EQUAL 0)
+                    message(FATAL_ERROR
+                        "Failed to apply ${_patch} to ${_dir}. "
+                        "If the submodule was bumped, refresh the patch against the new tip.")
+                endif()
+            endif()
+        endif()
+    endforeach()
+endfunction()
+
 if(GENIEX_PLUGIN_LLAMA_CPP)
-    set(_LLAMA_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/../third-party/llama.cpp")
     set(_LLAMA_PATCHES)
     if(GGML_HEXAGON)
         list(APPEND _LLAMA_PATCHES
@@ -223,25 +247,9 @@ if(GENIEX_PLUGIN_LLAMA_CPP)
             "${CMAKE_CURRENT_SOURCE_DIR}/patches/llama-opencl-adreno-q6k-tiled-wgsize.patch")
     endif()
     find_package(Git QUIET REQUIRED)
-    foreach(_LLAMA_PATCH ${_LLAMA_PATCHES})
-        if(EXISTS "${_LLAMA_PATCH}")
-            execute_process(
-                COMMAND ${GIT_EXECUTABLE} -C "${_LLAMA_DIR}" apply --reverse --check "${_LLAMA_PATCH}"
-                RESULT_VARIABLE _reverse_check_rc
-                OUTPUT_QUIET ERROR_QUIET)
-            if(NOT _reverse_check_rc EQUAL 0)
-                message(STATUS "Applying llama.cpp patch: ${_LLAMA_PATCH}")
-                execute_process(
-                    COMMAND ${GIT_EXECUTABLE} -C "${_LLAMA_DIR}" apply "${_LLAMA_PATCH}"
-                    RESULT_VARIABLE _apply_rc)
-                if(NOT _apply_rc EQUAL 0)
-                    message(FATAL_ERROR
-                        "Failed to apply ${_LLAMA_PATCH} to ${_LLAMA_DIR}. "
-                        "If the submodule was bumped, refresh the patch against the new tip.")
-                endif()
-            endif()
-        endif()
-    endforeach()
+    geniex_apply_patches("${CMAKE_CURRENT_SOURCE_DIR}/../third-party/llama.cpp" ${_LLAMA_PATCHES})
+    geniex_apply_patches("${CMAKE_CURRENT_SOURCE_DIR}/../third-party/whisper.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/patches/whisper-hexagon-kv-view-2d.patch")
 endif()
 
 # headers

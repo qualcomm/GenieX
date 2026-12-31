@@ -14,7 +14,7 @@ use url::Url;
 
 use crate::error::{Error, Result};
 use crate::manifest::gguf::{self, Header};
-use crate::manifest::infer::ManifestHint;
+use crate::manifest::infer::{is_whisper_bin, ManifestHint};
 use crate::manifest::ModelType;
 use crate::transport::{HttpTransport, LocalFileTransport};
 
@@ -66,7 +66,7 @@ fn detect_local_kind(path: &Path) -> Result<LocalKind> {
     if has(".bin") && names.iter().any(|n| n == AIHUB_METADATA_FILE) {
         return Ok(LocalKind::AiHubExtracted);
     }
-    if has(".gguf") {
+    if has(".gguf") || names.iter().any(|n| is_whisper_bin(n)) {
         return Ok(LocalKind::HfGguf);
     }
     if has(".safetensors") {
@@ -78,7 +78,7 @@ fn detect_local_kind(path: &Path) -> Result<LocalKind> {
     }
     Err(Error::Hub(format!(
         "local path {} did not match any known layout: \
-         expected a directory with *.gguf (HF GGUF), \
+         expected a directory with *.gguf (HF GGUF) or ggml-*.bin (whisper.cpp), \
          a directory with metadata.json + *.bin (AI Hub extracted), \
          or a .zip file (AI Hub archive)",
         path.display()

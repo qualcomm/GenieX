@@ -31,6 +31,7 @@ type ModelType int32
 const (
 	ModelTypeLLM ModelType = C.GENIEX_MODEL_TYPE_LLM
 	ModelTypeVLM ModelType = C.GENIEX_MODEL_TYPE_VLM
+	ModelTypeASR ModelType = C.GENIEX_MODEL_TYPE_ASR
 )
 
 func (t ModelType) String() string {
@@ -39,12 +40,14 @@ func (t ModelType) String() string {
 		return "llm"
 	case ModelTypeVLM:
 		return "vlm"
+	case ModelTypeASR:
+		return "asr"
 	default:
 		return "unknown"
 	}
 }
 
-// ParseModelType maps "llm"/"vlm" (case-insensitive) to a ModelType. The
+// ParseModelType maps "llm"/"vlm"/"asr" (case-insensitive) to a ModelType. The
 // second return is false for any other value.
 func ParseModelType(s string) (ModelType, bool) {
 	switch strings.ToLower(s) {
@@ -52,6 +55,8 @@ func ParseModelType(s string) (ModelType, bool) {
 		return ModelTypeLLM, true
 	case "vlm":
 		return ModelTypeVLM, true
+	case "asr":
+		return ModelTypeASR, true
 	default:
 		return 0, false
 	}

@@ -270,6 +270,13 @@ func keepAliveGet[T any](name string, param types.ModelParam, session utils.Sess
 			},
 			RuntimeID: paths.RuntimeID,
 		})
+	case reflect.TypeFor[geniex_sdk.ASR]():
+		t, e = geniex_sdk.NewASR(geniex_sdk.AsrCreateInput{
+			ModelPath: modelfile,
+			DeviceID:  param.DeviceID,
+			Config:    geniex_sdk.ModelConfig{NGpuLayers: param.NGpuLayers, PowerMode: param.PowerMode},
+			RuntimeID: paths.RuntimeID,
+		})
 	default:
 		return nil, false, fmt.Errorf("unsupported model type: %s", reflect.TypeFor[T]())
 	}
@@ -315,8 +322,11 @@ type ModelStatus struct {
 }
 
 func modelKind[T any]() string {
-	if reflect.TypeFor[T]() == reflect.TypeFor[geniex_sdk.VLM]() {
+	switch reflect.TypeFor[T]() {
+	case reflect.TypeFor[geniex_sdk.VLM]():
 		return "vlm"
+	case reflect.TypeFor[geniex_sdk.ASR]():
+		return "asr"
 	}
 	return "llm"
 }
