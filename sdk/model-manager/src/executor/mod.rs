@@ -376,7 +376,7 @@ async fn download_raw(
     };
     let mut bitmap = chunk::load_or_init_bitmap(&job.marker, &plan)?;
     let output_size = tokio::fs::metadata(&job.output).await.ok().map(|m| m.len());
-    if chunk::bitmap_complete(&bitmap) && output_size != Some(size) {
+    if output_size != Some(size) && bitmap.contains(&chunk::PROGRESS_DONE_BYTE) {
         bitmap.fill(0);
         tokio::fs::write(&job.marker, &bitmap).await?;
     }

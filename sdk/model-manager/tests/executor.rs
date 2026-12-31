@@ -173,6 +173,58 @@ async fn complete_bitmap_without_payload_is_refetched() {
 }
 
 #[tokio::test]
+async fn partial_bitmap_with_missing_or_mismatched_payload_is_refetched() {
+    pin_small_chunks();
+    let body = make_body(64 * 1024, 0xB7);
+    let server = MockServer::start().await;
+
+    for (case, existing_len) in [
+        ("missing", None),
+        ("truncated", Some(16 * 1024)),
+        ("oversized", Some(80 * 1024)),
+    ] {
+        let endpoint = format!("/partial-{case}.bin");
+        let name = format!("partial-{case}.bin");
+        let hits = mount_counted(&server, &endpoint, body.clone(), |req, b| {
+            range_slice(b, req)
+        })
+        .await;
+
+        let tmp = tempdir().unwrap();
+        if let Some(len) = existing_len {
+            std::fs::write(tmp.path().join(&name), vec![0xEE; len]).unwrap();
+        }
+        let mut bitmap = vec![0u8; chunklib::plan_chunks(body.len() as u64).chunks.len()];
+        bitmap[0] = 0x01;
+        bitmap[2] = 0x01;
+        std::fs::write(tmp.path().join(format!("{name}.progress")), &bitmap).unwrap();
+
+        Executor::with_config(fast_transport(), config(1, 4, 20))
+            .run(
+                &[http_spec(&name, url(&server, &endpoint))],
+                tmp.path(),
+                None,
+            )
+            .await
+            .expect("refetch stale partial bitmap");
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            bitmap.len(),
+            "{case}: all chunks refetched"
+        );
+        assert!(
+            std::fs::read(tmp.path().join(&name)).unwrap() == body,
+            "{case}: downloaded payload differs from source"
+        );
+        assert_eq!(
+            std::fs::read(tmp.path().join(format!("{name}.progress"))).unwrap(),
+            vec![0x01; bitmap.len()],
+            "{case}: marker"
+        );
+    }
+}
+
+#[tokio::test]
 async fn cancel_via_callback_returns_cancelled() {
     pin_small_chunks();
     let server = MockServer::start().await;
