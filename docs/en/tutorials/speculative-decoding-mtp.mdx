@@ -117,9 +117,9 @@ Paste this straight into the built-in Swagger UI at `http://127.0.0.1:18181` to 
 
 <Note>The `spec_*` fields are part of the model cache key, so changing any of them rebuilds the model on the next request. Keep them stable across a run.</Note>
 
-## **Spreading across multiple HTP cores**
+## **Spreading across multiple HTP sessions**
 
-You can spread a model's layers across several HTP sessions by passing a comma-separated device list to `--compute`. Set `GGML_HEXAGON_DEVICES` to the number of device IDs, plus one for a VLM such as Gemma 4 (`GGML_HEXAGON_NDEV` is its deprecated name):
+You can spread a model's layers across several HTP sessions by passing a comma-separated device list to `--compute`. Set `GGML_HEXAGON_DEVICES` to the number of device IDs, plus one for a VLM such as Gemma 4 (`GGML_HEXAGON_NDEV` is its deprecated name). These sessions share one NPU and run one after another, so splitting can help a large model fit but does not add compute:
 
 ```bash
 GGML_HEXAGON_DEVICES=5 geniex infer google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0 \
