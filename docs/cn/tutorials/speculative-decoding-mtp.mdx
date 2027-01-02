@@ -117,9 +117,9 @@ geniex serve
 
 <Note>`spec_*` 字段属于模型缓存键的一部分，修改其中任何一个都会在下一次请求时重建模型。一次运行中请保持不变。</Note>
 
-## **分散到多个 HTP 核心**
+## **分散到多个 HTP session**
 
-可以向 `--compute` 传入逗号分隔的设备列表，将模型的各层分散到多个 HTP session。将 `GGML_HEXAGON_DEVICES` 设为设备 ID 的数量，Gemma 4 等 VLM 再加一（`GGML_HEXAGON_NDEV` 是它已弃用的旧名称）：
+可以向 `--compute` 传入逗号分隔的设备列表，将模型的各层分散到多个 HTP session。将 `GGML_HEXAGON_DEVICES` 设为设备 ID 的数量，Gemma 4 等 VLM 再加一（`GGML_HEXAGON_NDEV` 是它已弃用的旧名称）。这些 session 共用同一个 NPU 并依次执行，因此拆分有助于放下较大的模型，但不会增加算力：
 
 ```bash
 GGML_HEXAGON_DEVICES=5 geniex infer google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0 \
