@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 from .._ffi._types import geniex_ProfileData
 
-_THINK_RE = re.compile(r'<think>(.*?)</think>', re.DOTALL)
+_THINK_RE = re.compile(r'<think>(.*?)(?:</think>|\Z)', re.DOTALL)
 
 
 def _format_us(us: int) -> str:
@@ -85,9 +85,16 @@ class GenerateOutput:
     profile: ProfileData = field(default_factory=ProfileData)
 
     @classmethod
-    def from_raw(cls, full_text: str, profile: ProfileData) -> 'GenerateOutput':
-        # Templates such as LFM3 and MiniCPM5 end the prompt with <think>, so
-        # the completion starts mid-thought and only carries the closer.
+    def from_raw(cls, full_text: str, profile: ProfileData, *, prompt: str | None = None) -> 'GenerateOutput':
+        # Templates such as LFM3 and MiniCPM5 end the prompt with <think>.
+        # Restore that opener even when the generation ends before the closer.
+        if (
+            prompt
+            and prompt.rstrip(' \t\r\n').endswith('<think>')
+            and not full_text.lstrip(' \t\r\n').startswith('<think>')
+        ):
+            full_text = '<think>' + full_text
+        # Also support implicit openers for callers without the prompt.
         head, closer, tail = full_text.partition('</think>')
         if closer and '<think>' not in head:
             return cls(text=tail.strip(), thinking=head.strip(), profile=profile)

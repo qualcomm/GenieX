@@ -430,9 +430,9 @@ class GenieXLLM:
             # 'length' for both max_tokens and context-length truncation; we
             # promote the latter to its own value so callers can distinguish.
             profile.stop_reason = 'context_length'
-            return GenerateOutput.from_raw(full, profile)
+            return GenerateOutput.from_raw(full, profile, prompt=prompt if input_embd is None else None)
         _check(rc)
-        return GenerateOutput.from_raw(full, profile)
+        return GenerateOutput.from_raw(full, profile, prompt=prompt if input_embd is None else None)
 
     def _generate_stream(self, prompt, cfg, sampler, *_keep, input_embd=None, input_embd_dim=0) -> TextIteratorStreamer:
         streamer = TextIteratorStreamer()
@@ -449,9 +449,9 @@ class GenieXLLM:
                 lib.geniex_free(out.full_text)
             if rc == GENIEX_ERROR_LLM_TOKENIZATION_CONTEXT_LENGTH:
                 profile.stop_reason = 'context_length'
-                return GenerateOutput.from_raw(full, profile)
+                return GenerateOutput.from_raw(full, profile, prompt=prompt if input_embd is None else None)
             _check(rc)
-            return GenerateOutput.from_raw(full, profile)
+            return GenerateOutput.from_raw(full, profile, prompt=prompt if input_embd is None else None)
 
         streamer.start(_run)
         return streamer
@@ -756,9 +756,9 @@ class GenieXVLM:
             lib.geniex_free(out.full_text)
         if rc == GENIEX_ERROR_LLM_TOKENIZATION_CONTEXT_LENGTH:
             profile.stop_reason = 'context_length'
-            return GenerateOutput.from_raw(full, profile)
+            return GenerateOutput.from_raw(full, profile, prompt=prompt)
         _check(rc)
-        return GenerateOutput.from_raw(full, profile)
+        return GenerateOutput.from_raw(full, profile, prompt=prompt)
 
     def _generate_stream(self, prompt: str, cfg, sampler, *_keep) -> TextIteratorStreamer:
         streamer = TextIteratorStreamer()
@@ -780,9 +780,9 @@ class GenieXVLM:
                 lib.geniex_free(out.full_text)
             if rc == GENIEX_ERROR_LLM_TOKENIZATION_CONTEXT_LENGTH:
                 profile.stop_reason = 'context_length'
-                return GenerateOutput.from_raw(full, profile)
+                return GenerateOutput.from_raw(full, profile, prompt=prompt)
             _check(rc)
-            return GenerateOutput.from_raw(full, profile)
+            return GenerateOutput.from_raw(full, profile, prompt=prompt)
 
         streamer.start(_run)
         return streamer
