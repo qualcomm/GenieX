@@ -502,9 +502,10 @@ async fn inflate_to_file(compressed: Vec<u8>, output: PathBuf) -> Result<u64> {
         let mut dec = flate2::write::DeflateDecoder::new(&mut file);
         dec.write_all(&compressed)
             .map_err(|e| Error::Hub(format!("inflate {}: {e}", output.display())))?;
-        let written = dec.total_out();
-        dec.finish()
+        dec.try_finish()
             .map_err(|e| Error::Hub(format!("inflate finish {}: {e}", output.display())))?;
+        let written = dec.total_out();
+        drop(dec);
         file.sync_all()?;
         Ok(written)
     })

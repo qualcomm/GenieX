@@ -425,3 +425,33 @@ async fn http_deflate_progress_scales_to_uncompressed_size() {
     let want = plain.len() as i64;
     assert_eq!((last.downloaded_bytes, last.total_bytes), (want, want));
 }
+
+#[tokio::test]
+async fn http_deflate_counts_tail_flushed_by_finish() {
+    // High-compression payload just past flate2's 32 KiB internal output
+    // buffer: write_all() consumes the entire compressed input while leaving
+    // trailing decompressed bytes buffered until finish().
+    let plain = vec![0u8; 32 * 1024 + 1];
+    let compressed = deflate_raw(&plain);
+    let server = MockServer::start().await;
+    mount_ranged(&server, "/zeros.bin", compressed.clone()).await;
+
+    let tmp = tempdir().unwrap();
+    let spec = deflate_spec(
+        "zeros.bin",
+        url(&server, "/zeros.bin"),
+        plain.len(),
+        0,
+        compressed.len(),
+    );
+    Executor::new(fast_transport(), 1)
+        .run(&[spec], tmp.path(), None)
+        .await
+        .expect("high-compression deflate entry must decode cleanly");
+
+    assert_eq!(std::fs::read(tmp.path().join("zeros.bin")).unwrap(), plain);
+    assert_eq!(
+        std::fs::read(tmp.path().join("zeros.bin.progress")).unwrap(),
+        vec![0x01]
+    );
+}
